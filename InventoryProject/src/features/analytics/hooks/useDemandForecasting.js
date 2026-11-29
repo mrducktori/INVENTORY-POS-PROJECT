@@ -1,7 +1,6 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { getForecast, refreshForecast } from '../../../api/analyticsApi';
 import { getReorderPlan, getProductReorderPlan } from '../../../api/inventoryApi';
-import { createPurchaseOrder } from '../../../api/purchasingApi';
 import { suggestedPurchase } from '../utils/forecastUtils';
 import { getCurrentUser } from '../../../utils/authUtils';
 
@@ -53,7 +52,7 @@ const getSortVal =(r, f) => (f === 'name' ? r.name : r[f] == null ? null : Numbe
  * State, data fetching, filtering, sorting, pagination, selection and PO / detail
  * modal handlers for DemandForecasting.
  */
-export const useDemandForecasting = () => {
+export const useDemandForecasting = ({ onOrderToPO = null } = {}) => {
   const [activeTab, setActiveTab] = useState(getInitialTab); // 'ingredients' | 'products'
   const canRefresh = ['Owner', 'Admin'].includes(getCurrentUser()?.role);
 
@@ -112,10 +111,6 @@ export const useDemandForecasting = () => {
 
   const [detailProduct, setDetailProduct] = useState(null);
 
-  // Chosen supplier per ingredient id; unset means the first (fastest/cheapest) one.
-  const [supplierChoice, setSupplierChoice] = useState({});
-  const [submittingPO, setSubmittingPO] = useState(false);
-  const [poConfirm, setPoConfirm] = useState(null); // [{ sup, items }] awaiting confirmation
   const [toast, setToast] = useState(null);
   const toastTimerRef = useRef(null);
 
@@ -304,15 +299,9 @@ export const useDemandForecasting = () => {
   );
 
   const getChosenSupplier = useCallback(
-    (item) => {
-      const list = item.available_suppliers || [];
-      return list.find((s) => String(s.supplier_id) === String(supplierChoice[item.id])) || list[0] || null;
-    },
-    [supplierChoice]
+    (item) => (item.available_suppliers || [])[0] || null,
+    []
   );
-
-  const handleChooseSupplier = (ingredientId, supplierId) =>
-    setSupplierChoice((prev) => ({ ...prev, [ingredientId]: supplierId }));
 
   const selectedItems = useMemo(
     () => reorderPlan.filter((i) => selectedIngredientIds.includes(i.id) && hasSupplier(i)),
@@ -351,6 +340,7 @@ export const useDemandForecasting = () => {
     const buy = suggestedPurchase(item, sup);
     return {
       ingredient_id: item.id,
+      name: item.name,
       quantity: buy.qty > 0 ? buy.qty : 1,
       unit_price: Number(sup.default_price) > 0 ? Number(sup.default_price) : 0,
       purchase_unit: buy.unit,
@@ -358,73 +348,56 @@ export const useDemandForecasting = () => {
     };
   };
 
-  // One PO per supplier: each supplier accepts/declines/proposes a date on its own PO.
-  const createPurchaseOrders = async (items) => {
+  // Redirect selected restock items into the Purchase Orders module as a supplier-grouped queue.
+  const redirectToPurchaseOrders = (items) => {
     const groups = new Map();
     const unsized = [];
     items.filter(hasSupplier).forEach((item) => {
       const sup = getChosenSupplier(item);
-      // Never send a PO whose quantity unit is unknown (it would be priced per pack but counted in grams).
-      if (suggestedPurchase(item, sup).needsSetup) {
+      if (!sup) return;
+      const buy = suggestedPurchase(item, sup);
+      if (buy.needsSetup) {
         unsized.push(item.name);
         return;
       }
+      if (buy.qty <= 0) return;
       const key = String(sup.supplier_id);
-      if (!groups.has(key)) groups.set(key, { sup, items: [] });
-      groups.get(key).items.push(item);
+      if (!groups.has(key)) {
+        groups.set(key, {
+          supplier_id: sup.supplier_id,
+          supplier_name: sup.supplier_name || 'Supplier',
+          lead_time_days: Number(sup.lead_time_days) || 3,
+          items: [],
+        });
+      }
+      groups.get(key).items.push(buildPoItem(item, sup));
     });
     if (unsized.length > 0) {
       showToast('error', `Skipped ${unsized.join(', ')}: set the supplier's pack size first.`);
     }
-    if (groups.size === 0) return;
-    // POs go straight to the suppliers, so show what will be sent (in a modal) before creating anything.
-    setPoConfirm([...groups.values()]);
-  };
-
-  const sendPurchaseOrders = async () => {
-    const groups = poConfirm;
-    setPoConfirm(null);
-    if (!groups?.length) return;
-
-    setSubmittingPO(true);
-    const created = [];
-    const failed = [];
-    const orderedIds = [];
-    for (const { sup, items: groupItems } of groups) {
-      const label = `${sup.supplier_name} (${groupItems.length} item${groupItems.length === 1 ? '' : 's'})`;
-      try {
-        await createPurchaseOrder({
-          supplier_id: sup.supplier_id,
-          expected_date: new Date(Date.now() + (Number(sup.lead_time_days) || 3) * 86400000).toLocaleDateString('en-CA', {
-            timeZone: 'Asia/Manila',
-          }),
-          notes: `Restock order for ${groupItems.length} item(s).`,
-          items: groupItems.map((item) => buildPoItem(item, sup)),
-        });
-        created.push(label);
-        orderedIds.push(...groupItems.map((i) => i.id));
-      } catch (err) {
-        console.error('Failed to create purchase order:', err);
-        failed.push(`${label}: ${err.message || 'failed'}`);
+    if (groups.size === 0) {
+      if (unsized.length === 0) {
+        showToast('error', 'No items with positive restock quantity to order.');
       }
+      return;
     }
-    setSubmittingPO(false);
-
-    setSelectedIngredientIds((prev) => prev.filter((id) => !orderedIds.includes(id)));
-    if (created.length > 0) fetchIngredientForecast();
-    const createdMsg = created.length
-      ? `Created ${created.length} PO${created.length === 1 ? '' : 's'}: ${created.join(', ')}.`
-      : '';
-    const failedMsg = failed.length ? ` Failed, not created: ${failed.join('; ')}.` : '';
-    showToast(failed.length ? 'error' : 'success', (createdMsg + failedMsg).trim());
+    const queue = [...groups.values()];
+    if (typeof onOrderToPO === 'function') {
+      setSelectedIngredientIds([]);
+      onOrderToPO(queue);
+    } else {
+      showToast('error', 'Purchase Orders redirect is not available.');
+    }
   };
 
   const handleOrderAllCritical = () =>
-    createPurchaseOrders(reorderPlan.filter((item) => NEEDS_ORDER_ALERTS.includes(item.alert)));
+    redirectToPurchaseOrders(
+      reorderPlan.filter((item) => NEEDS_ORDER_ALERTS.includes(item.alert) && Number(item.suggested_order_qty) > 0)
+    );
 
-  const handleOpenSingleItemPO = (item) => createPurchaseOrders([item]);
+  const handleOpenSingleItemPO = (item) => redirectToPurchaseOrders([item]);
 
-  const handleOpenBatchPO = () => createPurchaseOrders(selectedItems);
+  const handleOpenBatchPO = () => redirectToPurchaseOrders(selectedItems);
 
   return {
     activeTab,
@@ -447,7 +420,6 @@ export const useDemandForecasting = () => {
     selectableIngredients,
     selectedPoCount,
     getChosenSupplier,
-    handleChooseSupplier,
     ingPage,
     setIngPage,
     ingSortField,
@@ -484,10 +456,6 @@ export const useDemandForecasting = () => {
     handleToggleLongRange,
     detailProduct,
     setDetailProduct,
-    submittingPO,
-    poConfirm,
-    setPoConfirm,
-    sendPurchaseOrders,
     toast,
     setToast,
   };

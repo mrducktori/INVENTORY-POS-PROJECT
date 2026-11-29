@@ -2,11 +2,12 @@ import express from "express";
 import * as wastageService from "../services/wastageService.js";
 import { requireRole } from "../middleware/authMiddleware.js";
 import { requirePermission } from "../middleware/permissionMiddleware.js";
+import { requireFeature } from "../services/featureService.js";
 
 const router = express.Router();
 router.use(requireRole("Owner", "Admin", "Staff", "Custom"));
 
-router.post("/", requirePermission("ReportWastage"), async (req, res) => {
+router.post("/", requireFeature("ReportWastage"), requirePermission("ReportWastage"), async (req, res) => {
   try {
     const wastage = await wastageService.reportWastage({
       ...req.body,

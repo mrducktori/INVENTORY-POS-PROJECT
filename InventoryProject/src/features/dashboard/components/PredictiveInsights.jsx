@@ -3,6 +3,8 @@ import { getForecast } from '../../../api/analyticsApi';
 import { getReorderPlan, getProductReorderPlan } from '../../../api/inventoryApi';
 import { formatQty } from '../../analytics/utils/forecastUtils';
 import { InfoTip } from '../../../components/shared/InfoTip';
+import { getCurrentUser } from '../../../utils/authUtils';
+import { canAccess } from '../../../utils/permissions';
 
 const OpenButton = ({ onClick, label, title }) => (
   <button
@@ -34,6 +36,7 @@ const ALERT_LABEL = {
 };
 
 const PredictiveInsights = ({ onNavigate }) => {
+  const canViewForecast = canAccess(getCurrentUser(), 'Forecasting');
   const [forecast, setForecast] = useState(null);
   const [alerts, setAlerts] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -42,8 +45,12 @@ const PredictiveInsights = ({ onNavigate }) => {
     const fetchInsights = async () => {
       try {
         setLoading(true);
-        const [forecastRes, planRes, productPlanRes] = await Promise.allSettled([getForecast(14), getReorderPlan(), getProductReorderPlan()]);
-        if (forecastRes.status === 'fulfilled') setForecast(forecastRes.value);
+        const [forecastRes, planRes, productPlanRes] = await Promise.allSettled([
+          canViewForecast ? getForecast(14) : Promise.resolve(null),
+          getReorderPlan(),
+          getProductReorderPlan()
+        ]);
+        if (forecastRes.status === 'fulfilled' && forecastRes.value) setForecast(forecastRes.value);
         const ingredientAlerts = planRes.status === 'fulfilled' && Array.isArray(planRes.value) ? planRes.value.filter((i) => i.alert) : [];
         // Stocked products (e.g. cookies) share the list, shaped like an ingredient row.
         const productAlerts = productPlanRes.status === 'fulfilled' && Array.isArray(productPlanRes.value)
@@ -63,7 +70,7 @@ const PredictiveInsights = ({ onNavigate }) => {
       }
     };
     fetchInsights();
-  }, []);
+  }, [canViewForecast]);
 
   const top = (forecast?.products || []).filter((p) => p.next7 > 0).slice(0, 3);
 
@@ -81,7 +88,9 @@ const PredictiveInsights = ({ onNavigate }) => {
                 {forecast?.asOf ? `Based on sales up to ${forecast.asOf}` : 'Top selling items'}
               </p>
             </div>
-            <OpenButton onClick={() => onNavigate?.('Forecasting')} label="Open Forecast" title="Open the full sales forecast" />
+            {canViewForecast && (
+              <OpenButton onClick={() => onNavigate?.('Forecasting')} label="Open Forecast" title="Open the full sales forecast" />
+            )}
           </div>
 
           <div className="flex flex-col divide-y divide-gray-100">
@@ -129,7 +138,9 @@ const PredictiveInsights = ({ onNavigate }) => {
               </h3>
               <p className="text-xs text-zinc-500 m-0 mt-0.5">Based on expected daily use</p>
             </div>
-            <OpenButton onClick={() => onNavigate?.('Forecasting')} label="View Restock" title="Open the ingredient restock plan" />
+            {canViewForecast && (
+              <OpenButton onClick={() => onNavigate?.('Forecasting')} label="View Restock" title="Open the ingredient restock plan" />
+            )}
           </div>
 
           <div className="flex flex-col gap-4">

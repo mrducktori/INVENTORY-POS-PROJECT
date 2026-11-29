@@ -1,41 +1,35 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { getSales } from '../../../api/salesApi';
-import { voidOrRefundSale, setManagerPin } from '../../../api/posApi';
+import { voidOrRefundSale } from '../../../api/posApi';
 import Pagination from '../../../components/shared/Pagination';
 import { formatReceiptDateTime } from '../../../utils/receiptPrint';
+import { useFocusTrap } from '../../../components/shared/useFocusTrap';
 
-const ACTIONS = [
-  { id: 'VOID', label: 'Void Sale' },
-  { id: 'RETURN', label: 'Return Items' },
-  { id: 'REFUND', label: 'Issue Refund' }
-];
-
-const RESTOCK_POLICIES = [
-  { id: 'RESTOCK', label: 'Restock Usable Stock', desc: 'Restores product counts and creates VOID_RESTOCK ingredient batches.' },
-  { id: 'WASTAGE', label: 'Log as Damaged Wastage', desc: 'Records items as wastage without adding back to sellable stock.' }
-];
-
-const PosVoidRefundSection = ({ user }) => {
+const PosVoidRefundSection = () => {
   const [sales, setSales] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [statusFilter, setStatusFilter] = useState('COMPLETED');
   const [selectedSale, setSelectedSale] = useState(null);
 
-  const [actionType, setActionType] = useState('VOID');
-  const [restockPolicy, setRestockPolicy] = useState('RESTOCK');
   const [reason, setReason] = useState('');
-  const [managerPinInput, setManagerPinInput] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
   const [formSuccess, setFormSuccess] = useState('');
 
-  const [showPinConfig, setShowPinConfig] = useState(false);
-  const [newPin, setNewPin] = useState('');
-  const [savingPin, setSavingPin] = useState(false);
-  const [pinFeedback, setPinFeedback] = useState({ type: '', text: '' });
+  const [showAuthModal, setShowAuthModal] = useState(false);
+  const [managerUsername, setManagerUsername] = useState('');
+  const [managerPassword, setManagerPassword] = useState('');
+  const [modalError, setModalError] = useState('');
 
-  const isManagerRole = user?.role === 'Owner' || user?.role === 'Admin';
+  const authModalRef = useRef(null);
+  useFocusTrap(authModalRef, showAuthModal, () => {
+    if (!submitting) {
+      setShowAuthModal(false);
+      setModalError('');
+    }
+  });
 
   const loadSales = useCallback(async () => {
     try {
@@ -65,8 +59,8 @@ const PosVoidRefundSection = ({ user }) => {
     const q = search.trim().toLowerCase();
     return (sales || []).filter((sale) => {
       const status = String(sale.status || (sale.void_info ? 'VOIDED' : 'COMPLETED')).toUpperCase();
-      if (statusFilter === 'COMPLETED' && (status === 'VOIDED' || status === 'REFUNDED')) return false;
-      if (statusFilter === 'VOIDED' && status !== 'VOIDED' && status !== 'REFUNDED') return false;
+      if (statusFilter === 'COMPLETED' && (status === 'VOIDED' || status === 'REFUNDED' || status === 'RETURNED')) return false;
+      if (statusFilter === 'VOIDED' && status !== 'VOIDED' && status !== 'REFUNDED' && status !== 'RETURNED') return false;
       if (!q) return true;
       const receiptNo = String(sale.receipt_number || sale.id || '').toLowerCase();
       const cashier = String(sale.users?.name || sale.users?.username || '').toLowerCase();
@@ -74,10 +68,9 @@ const PosVoidRefundSection = ({ user }) => {
     });
   }, [sales, search, statusFilter]);
 
-  const pagedSales = filteredSales.slice(
-    (Math.min(salesPage, Math.max(1, Math.ceil(filteredSales.length / SALES_PER_PAGE))) - 1) * SALES_PER_PAGE,
-    Math.min(salesPage, Math.max(1, Math.ceil(filteredSales.length / SALES_PER_PAGE))) * SALES_PER_PAGE
-  );
+  const totalPages = Math.max(1, Math.ceil(filteredSales.length / SALES_PER_PAGE));
+  const safePage = Math.min(salesPage, totalPages);
+  const pagedSales = filteredSales.slice((safePage - 1) * SALES_PER_PAGE, safePage * SALES_PER_PAGE);
 
   const selectedIsVoided = Boolean(
     selectedSale &&
@@ -85,17 +78,17 @@ const PosVoidRefundSection = ({ user }) => {
         ['VOIDED', 'REFUNDED', 'RETURNED'].includes(String(selectedSale.status || '').toUpperCase()))
   );
 
-  const handleSubmitVoid = async (e) => {
+  const handleOpenManagerAuth = (e) => {
     e.preventDefault();
     setFormError('');
     setFormSuccess('');
 
     if (!selectedSale) {
-      setFormError('Select a sale transaction from the list first.');
+      setFormError('Select a completed transaction from the list first.');
       return;
     }
     if (selectedIsVoided) {
-      setFormError('This transaction has already been voided or refunded.');
+      setFormError('Only completed, paid transactions can be voided.');
       return;
     }
     const trimmedReason = reason.trim();
@@ -103,133 +96,86 @@ const PosVoidRefundSection = ({ user }) => {
       setFormError('Reason must be between 3 and 300 characters.');
       return;
     }
-    const cleanPin = managerPinInput.trim();
-    if (!/^\d{4,8}$/.test(cleanPin)) {
-      setFormError('Enter a valid 4-8 digit numeric Manager PIN.');
+
+    setManagerUsername('');
+    setManagerPassword('');
+    setModalError('');
+    setShowAuthModal(true);
+  };
+
+  const handleAuthorizeAndVoid = async (e) => {
+    e.preventDefault();
+    if (!selectedSale || submitting) return;
+    setModalError('');
+
+    const cleanUsername = managerUsername.trim();
+    if (cleanUsername.length < 2) {
+      setModalError('Enter a valid Manager username.');
+      return;
+    }
+    if (!managerPassword) {
+      setModalError('Enter the Manager password.');
       return;
     }
 
     setSubmitting(true);
     try {
       const res = await voidOrRefundSale(selectedSale.id, {
-        action_type: actionType,
-        reason: trimmedReason,
-        restock_policy: restockPolicy,
-        manager_pin: cleanPin
+        action_type: 'VOID',
+        reason: reason.trim(),
+        restock_policy: 'WASTAGE',
+        manager_username: cleanUsername,
+        manager_password: managerPassword
       });
       const approver = res?.void_record?.approved_by_name || res?.approved_by_name || 'Manager';
       setFormSuccess(
-        `${actionType} completed for ${selectedSale.receipt_number || selectedSale.id} (Approved by ${approver}).`
+        `Sale ${selectedSale.receipt_number || selectedSale.id} voided (Approved by ${approver}). Ingredients transferred to Wastage Log.`
       );
       setReason('');
-      setManagerPinInput('');
+      setManagerUsername('');
+      setManagerPassword('');
+      setShowAuthModal(false);
       await loadSales();
     } catch (err) {
-      setFormError(err?.message || 'Failed to process void / refund.');
+      setModalError(err?.message || 'Manager authorization failed or void could not be processed.');
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleSavePin = async (e) => {
-    e.preventDefault();
-    setPinFeedback({ type: '', text: '' });
-    const clean = newPin.trim();
-    if (!/^\d{4,8}$/.test(clean)) {
-      setPinFeedback({ type: 'error', text: 'Manager PIN must be 4 to 8 numeric digits.' });
-      return;
-    }
-    setSavingPin(true);
-    try {
-      await setManagerPin({ pin: clean, targetUserId: user?.id });
-      setPinFeedback({ type: 'success', text: 'Manager approval PIN updated successfully.' });
-      setNewPin('');
-    } catch (err) {
-      setPinFeedback({ type: 'error', text: err?.message || 'Failed to update manager PIN.' });
-    } finally {
-      setSavingPin(false);
-    }
-  };
-
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-hidden bg-gray-50">
-      {isManagerRole && (
-        <div className="px-6 py-3 bg-white border-b border-gray-200">
-          <button
-            type="button"
-            onClick={() => setShowPinConfig((v) => !v)}
-            className="inline-flex items-center gap-2 text-xs font-bold text-gray-800 hover:text-black bg-transparent border-none p-0 cursor-pointer"
-          >
-            <svg className="w-4 h-4 text-gray-600" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
-              />
-            </svg>
-            Manager Approval PIN Settings
-            <span className="text-[11px] font-medium text-gray-500">
-              ({showPinConfig ? 'Hide' : 'Configure'})
-            </span>
-          </button>
-
-          {showPinConfig && (
-            <form onSubmit={handleSavePin} className="mt-3 pt-3 border-t border-gray-100 flex flex-wrap items-center gap-3">
-              <input
-                type="password"
-                inputMode="numeric"
-                maxLength={8}
-                placeholder="New 4-8 digit Manager PIN"
-                value={newPin}
-                onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))}
-                className="px-3 py-1.5 border border-gray-300 rounded-lg text-xs font-mono focus:outline-none focus:ring-2 focus:ring-gray-900"
-              />
-              <button
-                type="submit"
-                disabled={savingPin}
-                className="px-3.5 py-1.5 rounded-lg bg-gray-900 hover:bg-black text-white text-xs font-bold cursor-pointer disabled:opacity-50"
-              >
-                {savingPin ? 'Saving...' : 'Update PIN'}
-              </button>
-              {pinFeedback.text && (
-                <span
-                  className={`text-xs font-semibold ${
-                    pinFeedback.type === 'error' ? 'text-red-600' : 'text-emerald-700'
-                  }`}
-                >
-                  {pinFeedback.text}
-                </span>
-              )}
-            </form>
-          )}
-        </div>
-      )}
-
       <div className="flex-1 min-h-0 overflow-y-auto p-6">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <div className="lg:col-span-7 bg-white rounded-xl border border-gray-200 shadow-xs overflow-hidden">
             <div className="p-4 border-b border-gray-200 flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 className="m-0 text-sm font-bold text-gray-900">Recent Transactions</h3>
-                <p className="m-0 text-xs text-gray-500">Select a transaction to void, return, or refund.</p>
+                <h3 className="m-0 text-sm font-bold text-gray-900">Completed Sales Journal</h3>
+                <p className="m-0 text-xs text-gray-500">Only paid, completed transactions may be voided.</p>
               </div>
               <div className="flex items-center gap-2 flex-wrap">
                 <input
                   type="text"
                   placeholder="Receipt # or cashier..."
                   value={search}
-                  onChange={(e) => setSearch(e.target.value)}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    setSalesPage(1);
+                  }}
                   maxLength={60}
                   className="px-3 py-1.5 border border-gray-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-gray-900"
                 />
                 <select
                   value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value)}
+                  onChange={(e) => {
+                    setStatusFilter(e.target.value);
+                    setSalesPage(1);
+                  }}
                   className="px-2.5 py-1.5 border border-gray-200 rounded-lg text-xs font-semibold bg-white text-gray-700"
                 >
+                  <option value="COMPLETED">Completed Only</option>
+                  <option value="VOIDED">Voided</option>
                   <option value="ALL">All</option>
-                  <option value="COMPLETED">Completed</option>
-                  <option value="VOIDED">Voided / Refunded</option>
                 </select>
                 <button
                   type="button"
@@ -247,7 +193,7 @@ const PosVoidRefundSection = ({ user }) => {
                 <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 uppercase tracking-wider sticky top-0">
                   <tr>
                     <th className="py-2.5 px-3 font-semibold">Receipt No.</th>
-                    <th className="py-2.5 px-3 font-semibold">Date & Time</th>
+                    <th className="py-2.5 px-3 font-semibold">Date &amp; Time</th>
                     <th className="py-2.5 px-3 font-semibold">Method</th>
                     <th className="py-2.5 px-3 font-semibold text-right">Total</th>
                     <th className="py-2.5 px-3 font-semibold text-center">Status</th>
@@ -320,15 +266,21 @@ const PosVoidRefundSection = ({ user }) => {
                   )}
                 </tbody>
               </table>
-<Pagination currentPage={Math.min(salesPage,Math.max(1,Math.ceil(filteredSales.length/SALES_PER_PAGE)))} totalPages={Math.max(1,Math.ceil(filteredSales.length/SALES_PER_PAGE))} totalItems={filteredSales.length} itemsPerPage={SALES_PER_PAGE} onPageChange={setSalesPage} />
+              <Pagination
+                currentPage={safePage}
+                totalPages={totalPages}
+                totalItems={filteredSales.length}
+                itemsPerPage={SALES_PER_PAGE}
+                onPageChange={setSalesPage}
+              />
             </div>
           </div>
 
           <div className="lg:col-span-5 bg-white rounded-xl border border-gray-200 shadow-xs p-5 space-y-4">
             <div>
-              <h3 className="m-0 text-sm font-bold text-gray-900">Void / Return / Refund</h3>
+              <h3 className="m-0 text-sm font-bold text-gray-900">Void Completed Sale</h3>
               <p className="m-0 text-xs text-gray-500 mt-0.5">
-                Requires Manager PIN approval and records an inventory adjustment audit trail.
+                Requires Manager username &amp; password approval. Unpaid orders can be edited directly in the Register.
               </p>
             </div>
 
@@ -345,17 +297,17 @@ const PosVoidRefundSection = ({ user }) => {
 
             {!selectedSale ? (
               <div className="p-8 bg-gray-50 border border-dashed border-gray-200 rounded-xl text-center text-xs text-gray-500">
-                Click any transaction on the left to inspect and void or refund it.
+                Select a completed paid transaction on the left to void it.
               </div>
             ) : (
-              <form onSubmit={handleSubmitVoid} className="space-y-4">
+              <form onSubmit={handleOpenManagerAuth} className="space-y-4">
                 <div className="p-3.5 bg-gray-50 border border-gray-200 rounded-xl space-y-1.5 text-xs">
                   <div className="flex justify-between font-bold text-gray-900">
                     <span>{selectedSale.receipt_number || selectedSale.id}</span>
                     <span className="font-mono">₱{Number(selectedSale.total_amount || 0).toFixed(2)}</span>
                   </div>
                   <div className="text-gray-500">
-                    Cashier: {selectedSale.users?.name || 'Staff'} • {formatReceiptDateTime(selectedSale.created_at)}
+                    Cashier: {selectedSale.users?.name || 'Staff'} &bull; {formatReceiptDateTime(selectedSale.created_at)}
                   </div>
                   {Array.isArray(selectedSale.sale_items) && selectedSale.sale_items.length > 0 && (
                     <div className="pt-1.5 border-t border-gray-200 text-gray-700 space-y-0.5">
@@ -375,7 +327,7 @@ const PosVoidRefundSection = ({ user }) => {
 
                 {selectedIsVoided ? (
                   <div className="p-3.5 bg-red-50 border border-red-200 rounded-xl text-xs text-red-800 space-y-1">
-                    <div className="font-bold uppercase">Transaction Already Voided / Refunded</div>
+                    <div className="font-bold uppercase">Transaction Already Voided</div>
                     {selectedSale.void_info?.reason && (
                       <div>Reason: {selectedSale.void_info.reason}</div>
                     )}
@@ -385,65 +337,19 @@ const PosVoidRefundSection = ({ user }) => {
                   </div>
                 ) : (
                   <>
-                    <div>
-                      <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
-                        Action
-                      </label>
-                      <div className="grid grid-cols-3 gap-2">
-                        {ACTIONS.map((a) => (
-                          <button
-                            key={a.id}
-                            type="button"
-                            onClick={() => setActionType(a.id)}
-                            className={`py-2 px-2 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
-                              actionType === a.id
-                                ? 'bg-gray-900 text-white border-gray-900'
-                                : 'bg-white text-gray-700 border-gray-200 hover:border-gray-400'
-                            }`}
-                          >
-                            {a.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
-                        Inventory Restock Policy
-                      </label>
-                      <div className="space-y-2">
-                        {RESTOCK_POLICIES.map((pol) => (
-                          <button
-                            key={pol.id}
-                            type="button"
-                            onClick={() => setRestockPolicy(pol.id)}
-                            className={`w-full text-left p-2.5 rounded-lg border transition-all cursor-pointer ${
-                              restockPolicy === pol.id
-                                ? 'bg-gray-900 text-white border-gray-900'
-                                : 'bg-white text-gray-800 border-gray-200 hover:border-gray-400'
-                            }`}
-                          >
-                            <div className="text-xs font-bold">{pol.label}</div>
-                            <div
-                              className={`text-[11px] mt-0.5 ${
-                                restockPolicy === pol.id ? 'text-gray-300' : 'text-gray-500'
-                              }`}
-                            >
-                              {pol.desc}
-                            </div>
-                          </button>
-                        ))}
-                      </div>
+                    <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 leading-relaxed">
+                      <span className="font-bold block mb-0.5">Automatic Wastage Transfer</span>
+                      Voiding this completed sale automatically logs all consumed ingredients into the Wastage Log. Create a brand-new order at the Register if the wrong items were punched.
                     </div>
 
                     <div>
                       <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1">
-                        Reason <span className="text-red-500">*</span>
+                        Void Reason <span className="text-red-500">*</span>
                       </label>
                       <textarea
-                        rows={2}
+                        rows={3}
                         maxLength={300}
-                        placeholder="Customer returned order, wrong item, cancelled payment..."
+                        placeholder="Describe why this completed sale is being voided (e.g. wrong item prepared, cancelled after payment)..."
                         value={reason}
                         onChange={(e) => setReason(e.target.value)}
                         className="w-full px-3 py-2 border border-gray-300 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-gray-900"
@@ -451,28 +357,12 @@ const PosVoidRefundSection = ({ user }) => {
                       />
                     </div>
 
-                    <div>
-                      <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1">
-                        Manager PIN <span className="text-red-500">*</span>
-                      </label>
-                      <input
-                        type="password"
-                        inputMode="numeric"
-                        maxLength={8}
-                        placeholder="Enter 4-8 digit PIN"
-                        value={managerPinInput}
-                        onChange={(e) => setManagerPinInput(e.target.value.replace(/\D/g, ''))}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm font-mono focus:outline-none focus:ring-2 focus:ring-gray-900"
-                        required
-                      />
-                    </div>
-
                     <button
                       type="submit"
                       disabled={submitting}
-                      className="w-full py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50"
+                      className="w-full py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50 border-none"
                     >
-                      {submitting ? 'Processing...' : `Confirm ${actionType}`}
+                      Void Completed Sale
                     </button>
                   </>
                 )}
@@ -481,6 +371,114 @@ const PosVoidRefundSection = ({ user }) => {
           </div>
         </div>
       </div>
+
+      {showAuthModal &&
+        selectedSale &&
+        createPortal(
+          <div
+            className="fixed inset-0 bg-black/60 backdrop-blur-xs z-[99990] p-4 flex items-center justify-center"
+            onClick={() => !submitting && setShowAuthModal(false)}
+          >
+            <div
+              ref={authModalRef}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="void-manager-auth-title"
+              className="bg-white w-full max-w-md rounded-2xl shadow-2xl border border-gray-200 overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between">
+                <div>
+                  <h4 id="void-manager-auth-title" className="m-0 text-sm font-extrabold text-gray-900">
+                    Manager Authorization Required
+                  </h4>
+                  <p className="m-0 text-xs text-gray-500 mt-0.5">
+                    Voiding {selectedSale.receipt_number || selectedSale.id} (₱{Number(selectedSale.total_amount || 0).toFixed(2)})
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => setShowAuthModal(false)}
+                  aria-label="Close authorization modal"
+                  className="p-1.5 text-gray-400 hover:text-gray-700 rounded-lg bg-transparent border-none cursor-pointer"
+                >
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                  </svg>
+                </button>
+              </div>
+
+              <form onSubmit={handleAuthorizeAndVoid} className="p-6 space-y-4">
+                <div className="p-3 bg-gray-50 border border-gray-200 rounded-xl text-xs text-gray-700">
+                  Enter an active <strong className="text-gray-900">Owner</strong> or <strong className="text-gray-900">Admin</strong> username and password to authorize this void and transfer ingredients to Wastage.
+                </div>
+
+                {modalError && (
+                  <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs font-bold text-red-700">
+                    {modalError}
+                  </div>
+                )}
+
+                <div className="space-y-3">
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor="void-mgr-username" className="text-xs font-bold text-gray-700 uppercase tracking-wider">
+                      Manager Username *
+                    </label>
+                    <input
+                      id="void-mgr-username"
+                      type="text"
+                      autoComplete="off"
+                      autoFocus
+                      required
+                      disabled={submitting}
+                      value={managerUsername}
+                      onChange={(e) => setManagerUsername(e.target.value)}
+                      placeholder="Owner or Admin username"
+                      className="px-3 py-2 border border-gray-300 rounded-lg text-sm font-medium focus:outline-none focus:ring-2 focus:ring-gray-900"
+                    />
+                  </div>
+
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor="void-mgr-password" className="text-xs font-bold text-gray-700 uppercase tracking-wider">
+                      Manager Password *
+                    </label>
+                    <input
+                      id="void-mgr-password"
+                      type="password"
+                      autoComplete="new-password"
+                      required
+                      disabled={submitting}
+                      value={managerPassword}
+                      onChange={(e) => setManagerPassword(e.target.value)}
+                      placeholder="Enter manager password"
+                      className="px-3 py-2 border border-gray-300 rounded-lg text-sm font-medium focus:outline-none focus:ring-2 focus:ring-gray-900"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex gap-2.5 pt-2">
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => setShowAuthModal(false)}
+                    className="flex-1 py-2.5 bg-white border border-gray-300 rounded-xl text-xs font-bold text-gray-700 hover:bg-gray-100 cursor-pointer disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="flex-1 py-2.5 bg-red-600 hover:bg-red-700 text-white border-none rounded-xl text-xs font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50"
+                  >
+                    {submitting ? 'Authorizing...' : 'Authorize & Void'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

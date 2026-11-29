@@ -1,8 +1,59 @@
 import { supabase } from "../config/supabaseClient.js";
 import { logAudit } from "../utils/auditHelper.js";
-import { getManilaDateOnly } from "../utils/dateUtils.js";
+import { getManilaDate, getManilaDateOnly } from "../utils/dateUtils.js";
 import { LIMITS, validateNumberBound, validateTextLength } from "../utils/validationHelper.js";
 import * as batchService from "./batchService.js";
+
+const PO_EXPIRIES_STORE_KEY = "po_item_expiries_store";
+let hasPoItemExpiryCols = null;
+
+const isMissingPoItemCol = (err) => {
+  if (!err) return false;
+  const msg = String(err.message || "").toLowerCase();
+  return err.code === "42703" || err.code === "PGRST204" || msg.includes("expiry_date") || msg.includes("batch_code");
+};
+
+const getPoItemExpiriesMap = async () => {
+  const { data, error } = await supabase
+    .from("cms_content")
+    .select("description")
+    .eq("section_key", PO_EXPIRIES_STORE_KEY)
+    .maybeSingle();
+  if (error) return {};
+  try {
+    const parsed = JSON.parse(data?.description || "{}");
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+};
+
+const savePoItemExpiriesMap = async (map) => {
+  const { error } = await supabase
+    .from("cms_content")
+    .upsert(
+      { section_key: PO_EXPIRIES_STORE_KEY, title: "PO Item Expiries", description: JSON.stringify(map || {}) },
+      { onConflict: "section_key" }
+    );
+  if (error) throw error;
+};
+
+/** Overdue only when expected_date is before Manila today AND at least 24h after creation. */
+export const isPurchaseOrderOverdue = (po, nowMs = Date.now()) => {
+  if (!po) return false;
+  const isTerminal = ["Received", "Cancelled", "Declined", "DECLINED"].includes(po.status);
+  if (isTerminal || !po.expected_date) return false;
+  const todayManila = getManilaDateOnly();
+  const expectedStr = String(po.expected_date).split("T")[0];
+  if (expectedStr >= todayManila) return false;
+  if (po.created_at) {
+    const createdMs = new Date(po.created_at).getTime();
+    if (Number.isFinite(createdMs) && nowMs - createdMs < 24 * 60 * 60 * 1000) {
+      return false;
+    }
+  }
+  return true;
+};
 
 const safeParseAuditDetails = (rawDetails) => {
   if (!rawDetails) return {};
@@ -538,11 +589,10 @@ const enrichPOsWithMetadata = async (pos, preloadedLogs = null) => {
         po.notes = notesMap[po.id];
       }
 
-      const isTerminal = ['Received', 'Cancelled', 'Declined', 'DECLINED'].includes(po.status);
-      const isOverdue = !isTerminal && Boolean(po.expected_date && po.expected_date < todayManila);
+      const isOverdue = isPurchaseOrderOverdue(po);
       let daysOverdue = 0;
       if (isOverdue) {
-        const diffMs = new Date(todayManila + 'T00:00:00') - new Date(po.expected_date + 'T00:00:00');
+        const diffMs = new Date(todayManila + 'T00:00:00') - new Date(String(po.expected_date).split('T')[0] + 'T00:00:00');
         daysOverdue = Math.max(1, Math.round(diffMs / (1000 * 60 * 60 * 24)));
       }
       po.is_overdue = isOverdue;
@@ -657,14 +707,21 @@ const getPoSelectColumns = () => `
   )
 `;
 
-const enrichPOsWithIngredientPerishability = (pos = [], metaMap = {}) =>
+const enrichPOsWithIngredientPerishability = (pos = [], metaMap = {}, expiryMap = {}) =>
   (pos || []).map((po) => ({
     ...po,
     purchase_order_items: (po.purchase_order_items || []).map((item) => {
-      if (!item?.ingredients) return item;
+      const storedExp = expiryMap?.[item.id];
+      const resolvedExpiry = item.expiry_date || storedExp?.expiry_date || null;
+      const resolvedBatch = item.batch_code || storedExp?.batch_code || null;
+      if (!item?.ingredients) {
+        return { ...item, expiry_date: resolvedExpiry, batch_code: resolvedBatch };
+      }
       const perishability = batchService.getIngredientPerishability(item.ingredients, metaMap);
       return {
         ...item,
+        expiry_date: resolvedExpiry,
+        batch_code: resolvedBatch,
         ingredients: {
           ...item.ingredients,
           is_perishable: perishability.is_perishable,
@@ -686,10 +743,11 @@ const fetchPurchaseOrders = async (supplierId = null) => {
     return query.order("created_at", { ascending: false });
   };
 
-  const [poRes, auditLogs, metaMap] = await Promise.all([
+  const [poRes, auditLogs, metaMap, expiryMap] = await Promise.all([
     buildQuery(),
     fetchPoAuditLogs(),
-    batchService.getPerishabilityMetaMap().catch(() => ({}))
+    batchService.getPerishabilityMetaMap().catch(() => ({})),
+    getPoItemExpiriesMap().catch(() => ({}))
   ]);
 
   let { data, error } = poRes;
@@ -707,7 +765,7 @@ const fetchPurchaseOrders = async (supplierId = null) => {
   const withReceipts = await enrichPOsWithReceiptHistory(data, auditLogs);
   const withProposals = await enrichPOsWithSupplierProposals(withReceipts, auditLogs);
   const withMeta = await enrichPOsWithMetadata(withProposals, auditLogs);
-  return enrichPOsWithIngredientPerishability(withMeta, metaMap);
+  return enrichPOsWithIngredientPerishability(withMeta, metaMap, expiryMap);
 };
 
 export const getPurchaseOrders = async () => fetchPurchaseOrders(null);
@@ -1126,6 +1184,111 @@ export const submitSupplierItemResponses = async (poId, items, supplierUserId) =
   return updatedPO;
 };
 
+/** Saves supplier-encoded batch expiry dates / lot codes for a PO's items. */
+export const saveSupplierItemExpiries = async (poId, items = [], supplierUserId = null) => {
+  if (!Array.isArray(items) || items.length === 0) {
+    throw Object.assign(new Error("Items expiry list is required."), { status: 400 });
+  }
+
+  const { data: po, error: poErr } = await supabase
+    .from("purchase_orders")
+    .select("id, status, supplier_id, purchase_order_items(id, ingredient_id)")
+    .eq("id", poId)
+    .single();
+  if (poErr || !po) {
+    throw Object.assign(new Error("Purchase order not found."), { status: 404 });
+  }
+  if (["received", "cancelled", "declined"].includes(String(po.status || "").toLowerCase())) {
+    throw Object.assign(new Error(`Cannot edit expiry dates for a ${po.status} purchase order.`), { status: 409 });
+  }
+
+  const validItemIds = new Set((po.purchase_order_items || []).map((i) => String(i.id)));
+  const cleaned = [];
+  for (const entry of items) {
+    const itemId = String(entry?.item_id || entry?.id || "");
+    if (!validItemIds.has(itemId)) {
+      throw Object.assign(new Error("One or more items do not belong to this purchase order."), { status: 400 });
+    }
+    const expiry_date = entry?.expiry_date
+      ? batchService.validateOptionalExpiryDate(entry.expiry_date, { rejectPast: true })
+      : null;
+    const batch_code = batchService.validateOptionalBatchCode(entry?.batch_code);
+    cleaned.push({ item_id: itemId, expiry_date, batch_code });
+  }
+
+  await withPoLock(String(poId), async () => {
+    const map = await getPoItemExpiriesMap();
+    for (const c of cleaned) {
+      if (c.expiry_date || c.batch_code) {
+        map[c.item_id] = {
+          expiry_date: c.expiry_date || null,
+          batch_code: c.batch_code || null,
+          updated_at: new Date().toISOString()
+        };
+      } else {
+        delete map[c.item_id];
+      }
+    }
+    await savePoItemExpiriesMap(map);
+
+    if (hasPoItemExpiryCols !== false) {
+      for (const c of cleaned) {
+        const { error: upErr } = await supabase
+          .from("purchase_order_items")
+          .update({ expiry_date: c.expiry_date, batch_code: c.batch_code })
+          .eq("id", c.item_id)
+          .eq("purchase_order_id", poId);
+        if (upErr) {
+          if (isMissingPoItemCol(upErr)) {
+            hasPoItemExpiryCols = false;
+            break;
+          }
+          throw upErr;
+        }
+        hasPoItemExpiryCols = true;
+      }
+    }
+  });
+
+  if (supplierUserId) {
+    await logAudit("SUPPLIER_PO_EXPIRIES_SAVED", supplierUserId, {
+      po_id: poId,
+      items_count: cleaned.length
+    });
+  }
+
+  return { success: true, items: cleaned };
+};
+
+/** Blocks dispatch until every active perishable item on the PO has a valid future expiry date. */
+export const validatePoExpiryDatesBeforeDelivery = async (poId) => {
+  const [allPOs] = await Promise.all([fetchPurchaseOrders(null)]);
+  const po = (allPOs || []).find((p) => String(p.id) === String(poId));
+  if (!po) {
+    throw Object.assign(new Error("Purchase order not found."), { status: 404 });
+  }
+
+  const todayManila = getManilaDateOnly();
+  const missing = [];
+  for (const item of po.purchase_order_items || []) {
+    if (item.supplier_response?.status === "UNAVAILABLE") continue;
+    if (item.is_received || Number(item.quantity_received || 0) >= Number(item.quantity || 0)) continue;
+    const isPerishable = !(item.ingredients?.is_perishable === false || item.ingredients?.is_perishable === "false");
+    if (!isPerishable) continue;
+    const exp = item.expiry_date ? String(item.expiry_date).split("T")[0] : "";
+    if (!exp || exp < todayManila) {
+      missing.push(item.ingredients?.name || "Unnamed item");
+    }
+  }
+
+  if (missing.length > 0) {
+    throw Object.assign(
+      new Error(`Enter valid future expiration dates for all items before marking for delivery: ${missing.join(", ")}.`),
+      { status: 400 }
+    );
+  }
+};
+
 // Shop accepts or declines proposed delivery date for an unavailable item
 export const respondToSupplierProposal = async (poId, itemId, decision, splitIntoBackorder, userId) => {
   if (!['ACCEPTED', 'DECLINED'].includes(decision)) {
@@ -1176,6 +1339,20 @@ export const respondToSupplierProposal = async (poId, itemId, decision, splitInt
       } catch {
         // Ignore malformed audit JSON details
       }
+    }
+
+    const todayManila = getManilaDateOnly();
+    const manilaHour = getManilaDate().getHours();
+    const minBackorderDate = (() => {
+      if (manilaHour >= 17) {
+        const d = new Date(`${todayManila}T00:00:00Z`);
+        d.setUTCDate(d.getUTCDate() + 1);
+        return d.toISOString().split('T')[0];
+      }
+      return todayManila;
+    })();
+    if (!proposedDate || String(proposedDate).split('T')[0] < minBackorderDate) {
+      proposedDate = minBackorderDate;
     }
 
     if (splitIntoBackorder && targetItem && origPO) {

@@ -400,16 +400,32 @@ const PRODUCT_LEAD_DAYS = 1;
 
 // Fresh stock comes from the database (the forecast cache can be minutes old); demand comes from the forecast.
 export const getProductReorderPlan = async () => {
+  const fetchTrackedProducts = async () => {
+    const first = await supabase
+      .from("products")
+      .select("id, name, category, stock_quantity, low_stock_threshold, shelf_life_days")
+      .eq("track_stock", true)
+      .eq("is_archived", false);
+    if (!first.error) return first;
+    const msg = String(first.error.message || "").toLowerCase();
+    if (first.error.code === "42703" || first.error.code === "PGRST204" || msg.includes("shelf_life_days")) {
+      const fallback = await supabase
+        .from("products")
+        .select("id, name, category, stock_quantity, low_stock_threshold")
+        .eq("track_stock", true)
+        .eq("is_archived", false);
+      if (fallback.error) throw fallback.error;
+      return { data: (fallback.data || []).map((p) => ({ ...p, shelf_life_days: null })), error: null };
+    }
+    throw first.error;
+  };
+
   const [overview, productsRes] = await Promise.all([
     getForecastOverview({ horizon: 14 }).catch((err) => {
       console.warn("[product-reorder] forecast unavailable, using manual thresholds:", err.message);
       return { products: [] };
     }),
-    supabase
-      .from("products")
-      .select("id, name, category, stock_quantity, low_stock_threshold, shelf_life_days")
-      .eq("track_stock", true)
-      .eq("is_archived", false)
+    fetchTrackedProducts()
   ]);
   if (productsRes.error) throw productsRes.error;
 

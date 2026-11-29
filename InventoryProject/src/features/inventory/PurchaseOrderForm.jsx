@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { formatNum } from '../../utils/productUtils';
 import { getSuppliers, createPurchaseOrder } from '../../api/purchasingApi';
 import { getIngredients } from '../../api/inventoryApi';
-import { formatDisplayDate, getManilaDateOnly, addDaysManila } from '../../utils/dateUtils';
+import { formatDisplayDate, getManilaDate, getManilaDateOnly, addDaysManila } from '../../utils/dateUtils';
 import { INPUT_LIMITS, validateAmountInput } from '../../utils/validationUtils';
 import { useEscapeGuard } from '../../components/shared/useEscapeGuard';
 import UnsavedNotice from '../../components/shared/UnsavedNotice';
@@ -10,7 +10,41 @@ import UnsavedNotice from '../../components/shared/UnsavedNotice';
 // items: map of ingredient_id -> { selected, quantity, unit_price, purchase_unit, conversion_factor }
 const BLANK_FORM = { supplier_id: '', expected_date: '', items: {} };
 
-const PurchaseOrderForm = ({ onClose, onSuccess }) => {
+const buildInitialFormData = (queueEntry) => {
+  if (!queueEntry) return BLANK_FORM;
+  const todayManila = getManilaDateOnly();
+  const isLateDay = getManilaDate().getHours() >= 17;
+  const minDays = isLateDay ? 1 : 1;
+  const leadDays = Math.max(minDays, Number(queueEntry.lead_time_days) || 3);
+  const items = {};
+  (queueEntry.items || []).forEach((it) => {
+    if (!it?.ingredient_id) return;
+    items[it.ingredient_id] = {
+      selected: true,
+      quantity: it.quantity > 0 ? it.quantity : 1,
+      unit_price: Number(it.unit_price) >= 0 ? Number(it.unit_price) : 0,
+      purchase_unit: it.purchase_unit || 'Unit',
+      conversion_factor: Number(it.conversion_factor) > 0 ? Number(it.conversion_factor) : 1
+    };
+  });
+  return {
+    supplier_id: queueEntry.supplier_id || '',
+    expected_date: addDaysManila(todayManila, leadDays),
+    items
+  };
+};
+
+const PurchaseOrderForm = ({
+  onClose,
+  onSuccess,
+  queue = [],
+  queueIndex = 0,
+  onSkipQueueItem = null,
+  onCancelQueue = null
+}) => {
+  const activeQueueItem = Array.isArray(queue) && queue.length > 0 ? queue[queueIndex] || null : null;
+  const isQueued = Boolean(activeQueueItem);
+  const [initialForm] = useState(() => buildInitialFormData(activeQueueItem));
   const [suppliers, setSuppliers] = useState([]);
   const [ingredients, setIngredients] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -21,12 +55,12 @@ const PurchaseOrderForm = ({ onClose, onSuccess }) => {
   const [reviewData, setReviewData] = useState(null);
   const [reviewAcknowledged, setReviewAcknowledged] = useState(false);
 
-  const [formData, setFormData] = useState(BLANK_FORM);
-  const isDirty = JSON.stringify(formData) !== JSON.stringify(BLANK_FORM);
+  const [formData, setFormData] = useState(initialForm);
+  const isDirty = JSON.stringify(formData) !== JSON.stringify(initialForm);
   const lockTitle = isDirty ? 'Save or reset your changes first' : undefined;
   const escWarn = useEscapeGuard({ active: !loading && !saving && !reviewData, dirty: isDirty, onClose });
   const handleReset = () => {
-    setFormData(BLANK_FORM);
+    setFormData(initialForm);
     setSearchQuery('');
     setError('');
   };
@@ -333,15 +367,52 @@ const PurchaseOrderForm = ({ onClose, onSuccess }) => {
 
           <form onSubmit={handleSubmit} className="flex flex-col overflow-hidden min-h-0">
             <div className="p-6 overflow-y-auto flex-1">
+              {isQueued && (
+                <div className="mb-5 p-4 rounded-xl bg-zinc-50 border border-zinc-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-extrabold uppercase tracking-wider text-zinc-900">
+                      Queued Restock PO {queueIndex + 1} of {queue.length}: {activeQueueItem.supplier_name}
+                    </div>
+                    {queue.length > 1 && (
+                      <div className="text-xs text-zinc-500 mt-0.5">
+                        {queueIndex + 1 < queue.length
+                          ? `Up next: ${queue.slice(queueIndex + 1).map((q) => `${q.supplier_name} (${q.items?.length || 0})`).join(', ')}`
+                          : 'Final supplier in this batch queue.'}
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {queue.length > 1 && typeof onSkipQueueItem === 'function' && (
+                      <button
+                        type="button"
+                        onClick={onSkipQueueItem}
+                        className="px-3 py-1.5 bg-white border border-zinc-300 text-zinc-700 hover:bg-zinc-100 rounded-lg text-xs font-bold cursor-pointer"
+                      >
+                        Skip Supplier
+                      </button>
+                    )}
+                    {typeof onCancelQueue === 'function' && (
+                      <button
+                        type="button"
+                        onClick={onCancelQueue}
+                        className="px-3 py-1.5 bg-white border border-zinc-300 text-zinc-500 hover:text-zinc-900 rounded-lg text-xs font-bold cursor-pointer"
+                      >
+                        Exit Queue
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
               {error && <div className="p-4 mb-6 bg-red-50 text-red-800 border border-red-200 rounded-xl text-sm font-bold shadow-sm">{error}</div>}
               
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
                 <div className="flex flex-col gap-2">
                   <label className="text-xs md:text-sm font-bold text-gray-700 uppercase tracking-wider">Supplier</label>
                   <select 
-                    className="w-full px-4 py-2 border border-gray-300 rounded-lg text-sm font-semibold bg-white focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-transparent transition-all shadow-sm cursor-pointer"
+                    className="w-full px-4 py-2 border border-gray-300 rounded-lg text-sm font-semibold bg-white focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-transparent transition-all shadow-sm cursor-pointer disabled:bg-zinc-100 disabled:text-zinc-700 disabled:cursor-not-allowed"
                     value={formData.supplier_id} 
-                    onChange={e => setFormData({ ...formData, supplier_id: e.target.value })}
+                    disabled={isQueued}
+                    onChange={e => setFormData({ ...formData, supplier_id: e.target.value, items: {} })}
                     required
                   >
                     <option value="">Select a Supplier</option>
@@ -472,7 +543,11 @@ const PurchaseOrderForm = ({ onClose, onSuccess }) => {
                   className="px-5 py-2.5 bg-gray-900 text-white border-none rounded-lg text-sm font-bold uppercase tracking-wider hover:bg-gray-800 transition-colors disabled:opacity-50 disabled:cursor-not-allowed shadow-sm cursor-pointer" 
                   disabled={saving || selectedCount === 0}
                 >
-                  {saving ? 'Creating...' : 'Create PO'}
+                  {saving
+                    ? 'Creating...'
+                    : isQueued && queueIndex + 1 < queue.length
+                    ? 'Create PO & Next Supplier'
+                    : 'Create PO'}
                 </button>
               </div>
             </div>
@@ -586,7 +661,11 @@ const PurchaseOrderForm = ({ onClose, onSuccess }) => {
                     : 'bg-zinc-200 text-zinc-400 cursor-not-allowed border border-zinc-300'
                 }`}
               >
-                {saving ? 'Creating Order...' : 'Confirm & Place Purchase Order'}
+                {saving
+                  ? 'Creating Order...'
+                  : isQueued && queueIndex + 1 < queue.length
+                  ? 'Confirm & Next Supplier'
+                  : 'Confirm & Place Purchase Order'}
               </button>
             </div>
           </div>

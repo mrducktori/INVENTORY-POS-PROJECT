@@ -24,10 +24,10 @@ const MAX_SHIFTS_HISTORY = 200;
 const PIN_MAX_ATTEMPTS = 10;
 const PIN_WINDOW_MS = 5 * 60 * 1000;
 
-export const ALLOWED_METHODS = ["CASH", "GCASH", "MAYA", "CARD", "QRPH", "SPLIT"];
-const SINGLE_PAYMENT_METHODS = ["CASH", "GCASH", "MAYA", "CARD", "QRPH"];
-const NON_CASH_METHODS = ["GCASH", "MAYA", "CARD", "QRPH"];
-const QR_PROVIDERS = ["GCASH", "MAYA", "QRPH"];
+export const ALLOWED_METHODS = ["CASH", "GCASH", "SPLIT"];
+const SINGLE_PAYMENT_METHODS = ["CASH", "GCASH"];
+const NON_CASH_METHODS = ["GCASH"];
+const QR_PROVIDERS = ["GCASH"];
 const ALLOWED_KDS_STATUSES = ["PENDING", "PREPARING", "READY", "SERVED", "CANCELLED"];
 
 let hasNativeSalePaymentsTable = null;
@@ -424,44 +424,61 @@ const verifyOwnPassword = async (userId, password) => {
 };
 
 export const updatePosSettings = async (payload, actingUser) => {
-  const current = await getPosSettings();
   const isOwner = actingUser?.role === "Owner";
-  const body = { ...(payload && typeof payload === "object" ? payload : {}) };
-  delete body.confirm_password;
+  return withStoreLock(POS_SETTINGS_STORE_KEY, async () => {
+    const current = await getPosSettings();
+    const body = { ...(payload && typeof payload === "object" ? payload : {}) };
+    delete body.confirm_password;
 
-  // Only an Owner can unlock the Senior/PWD discounts or edit them once unlocked. Anyone else's
-  // changes to those rows are discarded in favour of what is already saved.
-  const unlocked = isOwner && typeof body.statutory_unlocked === "boolean" ? body.statutory_unlocked : current.statutory_unlocked;
-  body.statutory_unlocked = unlocked;
-  if (!isOwner && Array.isArray(body.discount_types)) {
-    body.discount_types = body.discount_types.map((d) => (STATUTORY_IDS.has(d?.id) ? current.discount_types.find((c) => c.id === d.id) || d : d));
-  }
+    // Only an Owner can unlock the Senior/PWD discounts or edit them once unlocked. Anyone else's
+    // changes to those rows (including case variants, omitted statutory rows, or discount_presets)
+    // are discarded in favour of what is already saved.
+    const unlocked = isOwner && typeof body.statutory_unlocked === "boolean" ? body.statutory_unlocked : current.statutory_unlocked;
+    body.statutory_unlocked = unlocked;
 
-  const normalized = normalizePosSettings(body, { strict: true });
-  const statutoryChanged =
-    normalized.statutory_unlocked !== current.statutory_unlocked ||
-    !sameStatutory(normalized.discount_types, current.discount_types);
-  if (statutoryChanged) {
-    await verifyOwnPassword(actingUser?.id, payload?.confirm_password);
-  }
+    const normalized = normalizePosSettings(body, { strict: true });
+    if (!isOwner) {
+      const currentStatMap = new Map(statutoryRows(current.discount_types).map((r) => [r.id, r]));
+      const nonStat = normalized.discount_types.filter((d) => !STATUTORY_IDS.has(d.id));
+      const preservedStat = ["SENIOR", "PWD"]
+        .map((id) => currentStatMap.get(id))
+        .filter(Boolean);
+      normalized.discount_types = [...preservedStat, ...nonStat];
+      for (const id of ["SENIOR", "PWD"]) {
+        const row = currentStatMap.get(id);
+        if (row) {
+          normalized.discount_presets[id] = {
+            rate_percent: row.rate_percent,
+            requires_id: row.requires_id,
+            vat_exempt: row.vat_exempt
+          };
+        }
+      }
+    }
 
-  await withStoreLock(POS_SETTINGS_STORE_KEY, async () => {
+    const statutoryChanged =
+      normalized.statutory_unlocked !== current.statutory_unlocked ||
+      !sameStatutory(normalized.discount_types, current.discount_types);
+    if (statutoryChanged) {
+      await verifyOwnPassword(actingUser?.id, payload?.confirm_password);
+    }
+
     await writeCmsStore(POS_SETTINGS_STORE_KEY, "POS Store Settings", normalized);
-  });
 
-  await logAudit("POS_SETTINGS_UPDATED", actingUser?.id || null, {
-    promo_count: normalized.promo_codes.length,
-    updated_by: actingUser?.name || "Admin"
-  });
-  if (statutoryChanged) {
-    await logAudit("POS_STATUTORY_DISCOUNT_CHANGED", actingUser?.id || null, {
-      unlocked: normalized.statutory_unlocked,
-      before: statutoryRows(current.discount_types),
-      after: statutoryRows(normalized.discount_types)
+    await logAudit("POS_SETTINGS_UPDATED", actingUser?.id || null, {
+      promo_count: normalized.promo_codes.length,
+      updated_by: actingUser?.name || "Admin"
     });
-  }
+    if (statutoryChanged) {
+      await logAudit("POS_STATUTORY_DISCOUNT_CHANGED", actingUser?.id || null, {
+        unlocked: normalized.statutory_unlocked,
+        before: statutoryRows(current.discount_types),
+        after: statutoryRows(normalized.discount_types)
+      });
+    }
 
-  return normalized;
+    return normalized;
+  });
 };
 
 /**
@@ -481,9 +498,16 @@ export const calculateCartPricingFromCatalog = (cart = [], productMap = new Map(
     let unitPrice = Math.max(0, parseFloat(product.price) || 0);
 
     const catSetting = categorySettingsMap.get(normalizeCategoryKey(product.category));
-    const catalogSizes = Array.isArray(product.sizes) && product.sizes.length > 0
+    const rawHidden = Array.isArray(product.hidden_sizes) ? product.hidden_sizes : [];
+    const hiddenSet = new Set(rawHidden.map((n) => String(n).trim().toLowerCase()));
+    const isStandaloneNoSize = hiddenSet.has("__no_size__");
+    const baseSizes = Array.isArray(product.sizes) && product.sizes.length > 0
       ? product.sizes
       : (Array.isArray(catSetting?.sizes) ? catSetting.sizes : []);
+    const visibleSizes = isStandaloneNoSize
+      ? []
+      : baseSizes.filter((s) => !hiddenSet.has(String(s?.name || "").trim().toLowerCase()));
+    const catalogSizes = isStandaloneNoSize ? [] : (visibleSizes.length > 0 ? visibleSizes : baseSizes);
     const catalogAddons = Array.isArray(product.add_ons) && product.add_ons.length > 0
       ? product.add_ons
       : (Array.isArray(catSetting?.add_ons) ? catSetting.add_ons : []);
@@ -493,7 +517,7 @@ export const calculateCartPricingFromCatalog = (cart = [], productMap = new Map(
     const catalogAddOnsForItem = [];
 
     const cupSizeName = item.cup_size || item.cup_size_obj?.name || "";
-    if (cupSizeName) {
+    if (cupSizeName && !isStandaloneNoSize) {
       const normTarget = String(cupSizeName).trim().toLowerCase();
       const matchedSize = catalogSizes.find(
         (s) => String(s?.name || "").trim().toLowerCase() === normTarget
@@ -554,12 +578,26 @@ export const computeAuthoritativeSubtotal = async (cart = []) => {
     throw createHttpError(400, "Cart cannot be empty.");
   }
 
-  const [{ data: products, error: prodErr }, { data: catSettings, error: catErr }] = await Promise.all([
-    supabase
+  const fetchProductsForCart = async () => {
+    const first = await supabase
       .from("products")
-      .select("id, name, category, price, sizes, add_ons")
+      .select("id, name, category, price, sizes, hidden_sizes, add_ons")
       .eq("is_archived", false)
-      .in("id", productIds),
+      .in("id", productIds);
+    if (!first.error) return first;
+    if (isMissingColumnError(first.error)) {
+      const fallback = await supabase
+        .from("products")
+        .select("id, name, category, price, sizes, add_ons")
+        .eq("is_archived", false)
+        .in("id", productIds);
+      return fallback;
+    }
+    return first;
+  };
+
+  const [{ data: products, error: prodErr }, { data: catSettings, error: catErr }] = await Promise.all([
+    fetchProductsForCart(),
     supabase.from("category_settings").select("category, sizes, add_ons")
   ]);
 
@@ -592,6 +630,7 @@ export const validateAndComputeDiscount = ({
   itemPrices = [],
   discount_type = "NONE",
   discount_id_number = "",
+  discount_id_photo_url = "",
   customer_name = "",
   promo_code = "",
   custom_discount_mode = "PERCENT",
@@ -696,8 +735,20 @@ export const validateAndComputeDiscount = ({
         max: 40,
         required: true
       });
+      const rawPhoto = String(discount_id_photo_url || "").trim();
+      const isSafeRelative = rawPhoto.startsWith("/") && !/^\/[/\\]/.test(rawPhoto);
+      let isSafeHttp = false;
+      try {
+        isSafeHttp = ["http:", "https:"].includes(new URL(rawPhoto).protocol);
+      } catch {
+        isSafeHttp = false;
+      }
+      if (!rawPhoto || (!isSafeRelative && !isSafeHttp) || rawPhoto.length > 500) {
+        throw createHttpError(400, `Uploaded photo of the ${matchedDiscount.label} ID is required.`);
+      }
       discountDetails.customer_name = cleanName;
       discountDetails.discount_id_number = cleanId;
+      discountDetails.id_photo_url = rawPhoto;
     }
 
     const rate = Number(matchedDiscount.rate_percent || 0) / 100;
@@ -849,7 +900,7 @@ export const validateAndNormalizePayments = ({
 export const generateQrPaymentIntent = ({ provider, amount }) => {
   const prov = String(provider || "").trim().toUpperCase();
   if (!QR_PROVIDERS.includes(prov)) {
-    throw createHttpError(400, "QR payment provider must be GCASH, MAYA, or QRPH.");
+    throw createHttpError(400, "QR payment provider must be GCASH.");
   }
   const amt = round2(
     validateNumberBound(amount, {
@@ -1092,16 +1143,18 @@ export const setManagerPin = async ({ targetUserId, pin, actingUser }) => {
 
   const { data: targetUser } = await supabase
     .from("users")
-    .select("id, role")
+    .select("id, role, status")
     .eq("id", effectiveTargetId)
     .maybeSingle();
 
-  if (
-    actingUser?.role === "Admin" &&
-    targetUser?.role === "Owner" &&
-    String(targetUser.id) !== String(actingUser.id)
-  ) {
-    throw createHttpError(403, "Only the Owner can change the Owner Manager PIN.");
+  if (!targetUser) {
+    throw createHttpError(404, "Target manager user not found.");
+  }
+  if (targetUser.status !== "ACTIVE" || !["Owner", "Admin"].includes(targetUser.role)) {
+    throw createHttpError(400, "Manager PINs can only be set for active Owner or Admin accounts.");
+  }
+  if (actingUser?.role === "Admin" && String(targetUser.id) !== String(actingUser.id)) {
+    throw createHttpError(403, "Admins can only set or update their own Manager PIN.");
   }
 
   const hash = await bcrypt.hash(pinStr, 10);
@@ -1185,13 +1238,54 @@ export const verifyManagerPin = async (pin, rateKey = "global") => {
   throw createHttpError(403, "Invalid Manager PIN.");
 };
 
+const DUMMY_PASSWORD_HASH = bcrypt.hashSync(crypto.randomBytes(16).toString("hex"), 10);
+
+export const verifyManagerCredentials = async ({ username, password, rateKey = "global" }) => {
+  checkPinRateLimit(rateKey);
+  recordPinFailure(rateKey);
+
+  const cleanUsername = String(username ?? "").trim();
+  const cleanPassword = String(password ?? "");
+  if (!cleanUsername || !cleanPassword) {
+    throw createHttpError(403, "Manager username and password are required.");
+  }
+
+  const { data: userRow, error } = await supabase
+    .from("users")
+    .select("id, name, username, role, status, password_hash")
+    .eq("username", cleanUsername)
+    .maybeSingle();
+
+  if (error) throw error;
+
+  const hashOk = Boolean(userRow && typeof userRow.password_hash === "string" && userRow.password_hash.startsWith("$2"));
+  const matched = await bcrypt.compare(cleanPassword, hashOk ? userRow.password_hash : DUMMY_PASSWORD_HASH);
+  if (!userRow || !hashOk || !matched) {
+    throw createHttpError(403, "Invalid manager username or password.");
+  }
+  if (userRow.status !== "ACTIVE" || !["Owner", "Admin"].includes(userRow.role)) {
+    throw createHttpError(403, "Authorization requires an active Owner or Admin account.");
+  }
+
+  clearPinFailures(rateKey);
+  return {
+    approved_by_id: userRow.id,
+    approved_by_name: userRow.name || userRow.username || "Manager",
+    approved_by_role: userRow.role
+  };
+};
+
 const parseModifiersFromItem = (saleItem) => {
   if (saleItem?.modifiers && typeof saleItem.modifiers === "object") {
     return saleItem.modifiers;
   }
   const notes = String(saleItem?.notes || "");
-  const match = notes.match(/Sugar:\s*(\d+%)/i);
-  return match ? { sugar_level: match[1] } : null;
+  const out = {};
+  const sugarMatch = notes.match(/Sugar:\s*(\d+%)/i);
+  if (sugarMatch) out.sugar_level = sugarMatch[1];
+  if (/\bno\s+lid\b/i.test(notes)) out.no_lid = true;
+  if (/\bno\s+straw\b/i.test(notes)) out.no_straw = true;
+  return Object.keys(out).length > 0 ? out : null;
 };
 
 const parseOrderTypeFromSale = (sale, saleMeta) => {
@@ -1218,28 +1312,28 @@ export const voidOrRefundSale = async ({
   sale_id,
   action_type = "VOID",
   reason,
-  restock_policy = "RESTOCK",
-  manager_pin,
+  manager_username,
+  manager_password,
   requested_by_user
 }) => {
-  const actionType = String(action_type || "").trim().toUpperCase();
-  if (!["VOID", "RETURN", "REFUND"].includes(actionType)) {
-    throw createHttpError(400, "action_type must be VOID, RETURN, or REFUND.");
-  }
+  const actionType = "VOID";
+  void action_type;
 
   const cleanReason = validateTextLength(reason, {
-    label: "Void/refund reason",
+    label: "Void reason",
     min: 3,
     max: 300,
     required: true
   });
 
-  const policy = String(restock_policy || "").trim().toUpperCase();
-  if (!["RESTOCK", "WASTAGE"].includes(policy)) {
-    throw createHttpError(400, "restock_policy must be RESTOCK or WASTAGE.");
-  }
+  // Voided completed sales always log their consumed ingredients to Wastage (never restocked).
+  const policy = "WASTAGE";
 
-  const approval = await verifyManagerPin(manager_pin, requested_by_user?.id || "global");
+  const approval = await verifyManagerCredentials({
+    username: manager_username,
+    password: manager_password,
+    rateKey: `void:${requested_by_user?.id || "global"}`
+  });
 
   const { data: sale, error: saleErr } = await supabase
     .from("sales")
@@ -1317,8 +1411,12 @@ export const voidOrRefundSale = async ({
       ? sizesList.find((s) => String(s?.name || "").trim().toLowerCase() === String(si.cup_size).trim().toLowerCase())
       : null;
 
+    const modifiers = parseModifiersFromItem(si);
     if (cupSizeObj) {
-      for (const pkg of resolvePackagingIngredientIds(cupSizeObj, orderType)) {
+      for (const pkg of resolvePackagingIngredientIds(cupSizeObj, orderType, {
+        noLid: modifiers?.no_lid === true,
+        noStraw: modifiers?.no_straw === true
+      })) {
         ingredientAmounts[pkg.ingredient_id] = (ingredientAmounts[pkg.ingredient_id] || 0) + itemQty;
       }
     }
@@ -1328,7 +1426,6 @@ export const voidOrRefundSale = async ({
       productRestocks[prod.id] = (productRestocks[prod.id] || 0) + itemQty;
     }
 
-    const modifiers = parseModifiersFromItem(si);
     for (const recipe of recipesByProd.get(prod.id) || []) {
       const ing = recipe.ingredients;
       if (!ing) continue;
@@ -1596,13 +1693,15 @@ export const aggregateShiftReading = ({
     grossSales = round2(grossSales + amount + discount);
 
     const meta = metaMap[sale.id];
-    const changeAmt = round2(sale.change_amount || 0);
+    let remainingChange = round2(sale.change_amount || 0);
     if (Array.isArray(meta?.payments) && meta.payments.length > 0) {
       for (const leg of meta.payments) {
         const m = String(leg.method || "").toUpperCase();
         const legAmt = round2(leg.amount || 0);
         if (m === "CASH") {
-          cashSales = round2(cashSales + Math.max(0, round2(legAmt - changeAmt)));
+          const appliedChange = Math.min(legAmt, remainingChange);
+          remainingChange = round2(remainingChange - appliedChange);
+          cashSales = round2(cashSales + Math.max(0, round2(legAmt - appliedChange)));
         } else if (m === "GCASH") {
           gcashSales = round2(gcashSales + legAmt);
         } else if (m === "MAYA") {
@@ -1653,9 +1752,11 @@ export const getCurrentShift = async (userId) => {
   return shifts.find((s) => s.status === "OPEN" && (!userId || String(s.cashier_id) === String(userId))) || null;
 };
 
-export const getShiftHistory = async () => {
+export const getShiftHistory = async (user = null) => {
   const store = await readCmsStore(SHIFTS_STORE_KEY, { shifts: [] });
-  return Array.isArray(store.shifts) ? store.shifts : [];
+  const shifts = Array.isArray(store.shifts) ? store.shifts : [];
+  if (!user || isShiftManager(user)) return shifts;
+  return shifts.filter((s) => String(s.cashier_id) === String(user.id));
 };
 
 export const openShift = async ({ opening_cash = 0, notes = "", user }) => {

@@ -73,7 +73,7 @@ export const useStockMovementReport = () => {
         getInventoryStatusReport(),
         getAllProducts(),
         getAuditLogs({ action: stockActions, start_date: startDate, end_date: endDate, limit: 2000 }),
-        getWastageReport(startDate, endDate),
+        getWastageReport(startDate, endDate).catch(() => []),
       ]);
 
       const ingList = ingData || [];

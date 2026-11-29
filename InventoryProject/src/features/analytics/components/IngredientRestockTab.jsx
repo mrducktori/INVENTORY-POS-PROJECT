@@ -29,8 +29,6 @@ const IngredientRestockTab = ({
   selectableIngredients,
   selectedPoCount,
   getChosenSupplier,
-  onChooseSupplier,
-  submittingPO,
   ingPage,
   setIngPage,
   pageSize,
@@ -118,10 +116,9 @@ const IngredientRestockTab = ({
                   <button
                     type="button"
                     onClick={onOpenBatchPO}
-                    disabled={submittingPO}
-                    className="px-3.5 py-1.5 bg-zinc-900 hover:bg-black text-white rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer shadow-2xs disabled:opacity-40"
+                    className="px-3.5 py-1.5 bg-zinc-900 hover:bg-black text-white rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer shadow-2xs"
                   >
-                    {selectedPoCount > 1 ? `Create ${selectedPoCount} POs` : 'Create PO'} ({selectedIngredientIds.length} selected)
+                    {selectedPoCount > 1 ? `Queue ${selectedPoCount} POs in Purchase Orders` : 'Order in Purchase Orders'} ({selectedIngredientIds.length} selected)
                   </button>
                 </div>
               ) : (
@@ -333,7 +330,6 @@ const IngredientRestockTab = ({
                 <tbody className="divide-y divide-zinc-100">
                   {paginatedIngredients.map((item) => {
                     const isSelected = selectedIngredientIds.includes(item.id);
-                    const suppliers = item.available_suppliers || [];
                     const chosen = getChosenSupplier(item);
                     const unused = item.usage_status === 'NOT_IN_ANY_RECIPE';
                     const noSupplier = !chosen;
@@ -385,18 +381,12 @@ const IngredientRestockTab = ({
                           {noSupplier ? (
                             <span className="text-xs text-amber-700/80">No supplier set</span>
                           ) : (
-                            <select
-                              value={chosen.supplier_id}
-                              onChange={(e) => onChooseSupplier(item.id, e.target.value)}
-                              aria-label={`Supplier for ${item.name}`}
-                              className="max-w-52 py-1 px-2 bg-white border border-zinc-200 rounded-lg text-xs text-zinc-800 focus:outline-none focus:border-zinc-400 cursor-pointer"
-                            >
-                              {suppliers.map((s) => (
-                                <option key={s.supplier_id} value={s.supplier_id}>
-                                  {`${s.supplier_name} · ${s.lead_time_days}d · ₱${Number(s.default_price) || 0}/${s.default_purchase_unit || item.unit}`}
-                                </option>
-                              ))}
-                            </select>
+                            <div className="text-xs">
+                              <div className="font-semibold text-zinc-900">{chosen.supplier_name}</div>
+                              <div className="text-[11px] text-zinc-500">
+                                {chosen.lead_time_days}d · ₱{Number(chosen.default_price) || 0}/{chosen.default_purchase_unit || item.unit}
+                              </div>
+                            </div>
                           )}
                         </td>
 
@@ -500,8 +490,8 @@ const IngredientRestockTab = ({
                           <button
                             type="button"
                             onClick={() => onOpenSingleItemPO(item)}
-                            disabled={orderBlocked || submittingPO || (!noSupplier && suggestedPurchase(item, chosen).needsSetup)}
-                            title={orderBlocked ? blockedTitle : `Create a PO for ${item.name}`}
+                            disabled={orderBlocked || (!noSupplier && suggestedPurchase(item, chosen).needsSetup) || Number(item.suggested_order_qty) <= 0}
+                            title={orderBlocked ? blockedTitle : `Order ${item.name} in Purchase Orders`}
                             className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                               needsOrder ? 'bg-zinc-900 hover:bg-black text-white' : 'bg-zinc-100 hover:bg-zinc-200 text-zinc-700'
                             }`}

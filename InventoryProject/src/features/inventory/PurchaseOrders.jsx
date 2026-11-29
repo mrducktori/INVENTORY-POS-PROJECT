@@ -14,11 +14,13 @@ import { formatDisplayDateTime, formatDisplayDate, isDatePast, getDaysOverdue } 
 
 const fmtQty = (n) => Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 2 });
 
-const PurchaseOrders = () => {
+const PurchaseOrders = ({ initialQueue = [], onClearQueue = null }) => {
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [showModal, setShowModal] = useState(false);
+  const [activeQueue, setActiveQueue] = useState([]);
+  const [queueIndex, setQueueIndex] = useState(0);
   const [receivingPO, setReceivingPO] = useState(null);
   const [cancellingPO, setCancellingPO] = useState(null);
   const [reschedulingPO, setReschedulingPO] = useState(null);
@@ -61,8 +63,10 @@ const PurchaseOrders = () => {
       await fetchOrders(true);
     } catch (err) {
       console.error(err);
-      setError('Failed to update status.');
-      setTimeout(() => setError(''), 3000);
+      const msg = err?.message || 'Failed to update status.';
+      setError(msg);
+      setTimeout(() => setError(''), 4000);
+      throw err;
     }
   };
 
@@ -110,9 +114,40 @@ const PurchaseOrders = () => {
     }
   };
 
+  useEffect(() => {
+    if (Array.isArray(initialQueue) && initialQueue.length > 0) {
+      setActiveQueue(initialQueue);
+      setQueueIndex(0);
+      setShowModal(true);
+      onClearQueue?.();
+    }
+  }, [initialQueue, onClearQueue]);
+
   const handleCreateSuccess = () => {
-    setShowModal(false);
     fetchOrders(true);
+    if (activeQueue.length > 0 && queueIndex + 1 < activeQueue.length) {
+      setQueueIndex((prev) => prev + 1);
+    } else {
+      setShowModal(false);
+      setActiveQueue([]);
+      setQueueIndex(0);
+    }
+  };
+
+  const handleSkipQueueItem = () => {
+    if (queueIndex + 1 < activeQueue.length) {
+      setQueueIndex((prev) => prev + 1);
+    } else {
+      setShowModal(false);
+      setActiveQueue([]);
+      setQueueIndex(0);
+    }
+  };
+
+  const handleCancelQueue = () => {
+    setShowModal(false);
+    setActiveQueue([]);
+    setQueueIndex(0);
   };
 
   const [expandedRow, setExpandedRow] = useState(null);
@@ -126,7 +161,12 @@ const PurchaseOrders = () => {
     if (!po) return false;
     if (po.is_overdue !== undefined) return Boolean(po.is_overdue);
     const isTerminal = ['Received', 'Cancelled', 'Declined', 'DECLINED'].includes(po.status);
-    return !isTerminal && isDatePast(po.expected_date);
+    if (isTerminal || !isDatePast(po.expected_date)) return false;
+    if (po.created_at) {
+      const createdMs = new Date(po.created_at).getTime();
+      if (Number.isFinite(createdMs) && Date.now() - createdMs < 24 * 60 * 60 * 1000) return false;
+    }
+    return true;
   };
 
   const getPODaysOverdue = (po) => {
@@ -732,9 +772,14 @@ const PurchaseOrders = () => {
       </div>
 
       {showModal && (
-        <PurchaseOrderForm 
-          onClose={() => setShowModal(false)} 
-          onSuccess={handleCreateSuccess} 
+        <PurchaseOrderForm
+          key={activeQueue[queueIndex]?.supplier_id ? `${activeQueue[queueIndex].supplier_id}-${queueIndex}` : 'manual-po'}
+          queue={activeQueue}
+          queueIndex={queueIndex}
+          onSkipQueueItem={handleSkipQueueItem}
+          onCancelQueue={handleCancelQueue}
+          onClose={handleCancelQueue}
+          onSuccess={handleCreateSuccess}
         />
       )}
       

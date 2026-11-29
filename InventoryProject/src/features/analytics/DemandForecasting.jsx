@@ -4,22 +4,20 @@ import {
   ING_PAGE_SIZE,
   PROD_PAGE_SIZE,
 } from './hooks/useDemandForecasting';
-import { suggestedPurchase, formatQty } from './utils/forecastUtils';
-import ConfirmModal from '../../components/shared/ConfirmModal';
 import IngredientRestockTab from './components/IngredientRestockTab';
 import MenuDemandTab from './components/MenuDemandTab';
 import ProductForecastModal from './components/ProductForecastModal';
 import ForecastGuideModal from './components/ForecastGuideModal';
 import SpecialDatesPanel from './components/SpecialDatesPanel';
 
-const DemandForecasting = () => {
+const DemandForecasting = ({ onOrderToPO = null }) => {
   const {
     activeTab, handleTabSwitch,
     infoModalOpen, setInfoModalOpen, canRefresh, refreshing, handleRefreshForecast, forecast,
     ingredientData, loadingIngredients,
     statusFilter, setStatusFilter, searchTerm, setSearchTerm,
     selectedCategory, setSelectedCategory, selectedIngredientIds,
-    selectableIngredients, selectedPoCount, getChosenSupplier, handleChooseSupplier, submittingPO,
+    selectableIngredients, selectedPoCount, getChosenSupplier,
     ingPage, setIngPage, ingSortField, ingSortDirection, handleIngSort,
     categories, filteredIngredients, paginatedIngredients,
     fetchIngredientForecast, handleToggleSelectAll, handleToggleItemSelect,
@@ -30,39 +28,11 @@ const DemandForecasting = () => {
     productCategories, filteredProducts, paginatedProducts, productSummary, fetchProductForecasts,
     longRange, handleToggleLongRange,
     detailProduct, setDetailProduct,
-    toast, setToast, poConfirm, setPoConfirm, sendPurchaseOrders,
-  } = useDemandForecasting();
+    toast, setToast,
+  } = useDemandForecasting({ onOrderToPO });
 
   return (
     <div className="p-4 md:p-8 max-w-[1600px] mx-auto w-full space-y-6">
-      <ConfirmModal
-        isOpen={!!poConfirm}
-        title={`Create ${poConfirm?.length} purchase order${poConfirm?.length === 1 ? '' : 's'}?`}
-        message={
-          <span className="block text-left text-sm">
-            {poConfirm?.map(({ sup, items }) => (
-              <span key={sup.supplier_id} className="block mb-2">
-                <strong>{sup.supplier_name}:</strong>{' '}
-                {items.map((i) => { const b = suggestedPurchase(i, sup); return `${i.name} (${formatQty(b.qty)} × ${b.unit})`; }).join(', ')}
-              </span>
-            ))}
-            {poConfirm?.some(({ items }) => items.some((i) => i.open_po_count > 0)) && (
-              <span className="block mt-2 p-2 rounded bg-amber-50 border border-amber-200 text-amber-900">
-                <strong>Already on order:</strong>{' '}
-                {poConfirm.flatMap(({ items }) => items.filter((i) => i.open_po_count > 0))
-                  .map((i) => `${i.name} (${formatQty(i.on_order_qty)} ${i.unit} in ${i.open_po_count} open PO${i.open_po_count === 1 ? '' : 's'})`)
-                  .join(', ')}
-                . Creating this PO will order more on top.
-              </span>
-            )}
-          </span>
-        }
-        confirmText="Create"
-        cancelText="Cancel"
-        confirmColor="success"
-        onConfirm={sendPurchaseOrders}
-        onCancel={() => setPoConfirm(null)}
-      />
       {toast && (
         <div
           className={`fixed top-5 right-5 z-[10000] flex items-center gap-3 px-4 py-3 rounded-xl shadow-lg border text-sm font-medium animate-[popupSlideUp_var(--dur-slow)_var(--ease-out-expo)] ${
@@ -158,8 +128,6 @@ const DemandForecasting = () => {
           selectableIngredients={selectableIngredients}
           selectedPoCount={selectedPoCount}
           getChosenSupplier={getChosenSupplier}
-          onChooseSupplier={handleChooseSupplier}
-          submittingPO={submittingPO}
           ingPage={ingPage}
           setIngPage={setIngPage}
           pageSize={ING_PAGE_SIZE}

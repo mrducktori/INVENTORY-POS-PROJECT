@@ -207,10 +207,22 @@ const SalesReceiptModal = ({ saleId, initialReceipt = null, onClose }) => {
                     <span>Discount{discountLabel ? ` (${discountLabel})` : ''}</span>
                     <span className="font-mono font-bold">-₱{discountAmount.toFixed(2)}</span>
                   </div>
-                  {(discountDetails?.customer_name || discountDetails?.discount_id_number) && (
-                    <div className="text-[11px] text-zinc-500 pl-2">
-                      {discountDetails.customer_name || 'Beneficiary'}
-                      {discountDetails.discount_id_number ? ` (ID: ${discountDetails.discount_id_number})` : ''}
+                  {(discountDetails?.customer_name || discountDetails?.discount_id_number || discountDetails?.id_photo_url) && (
+                    <div className="text-[11px] text-zinc-500 pl-2 flex flex-wrap items-center gap-2">
+                      <span>
+                        {discountDetails.customer_name || 'Beneficiary'}
+                        {discountDetails.discount_id_number ? ` (ID: ${discountDetails.discount_id_number})` : ''}
+                      </span>
+                      {discountDetails.id_photo_url && (
+                        <a
+                          href={discountDetails.id_photo_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-semibold text-zinc-800 underline hover:text-black"
+                        >
+                          View ID Photo
+                        </a>
+                      )}
                     </div>
                   )}
                   {discountDetails?.promo_code && (

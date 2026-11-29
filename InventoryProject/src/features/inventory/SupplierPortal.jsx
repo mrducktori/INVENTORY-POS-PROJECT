@@ -23,6 +23,7 @@ const SupplierPortal = () => {
     handleDeclineSubmit,
     handlePostponeSubmit,
     handleReviewSubmit,
+    handleSaveItemExpiries,
     overdueCount, pendingCount, proposalsCount, activeCount, completedCount,
     filteredOrders, paginatedOrders
   } = useSupplierPortal();
@@ -165,6 +166,7 @@ const SupplierPortal = () => {
             orderTotalPages={orderTotalPages}
             onStatusChange={handleStatusChange}
             onOpenReviewModal={(po) => setReviewModal({ show: true, order: po })}
+            onSaveItemExpiries={handleSaveItemExpiries}
           />
         </>
       )}

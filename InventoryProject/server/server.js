@@ -107,7 +107,7 @@ app.use(helmet({
 
 // Base64 image upload routes need a larger body limit; already-parsed bodies are skipped by
 // the global parser below.
-app.use(['/api/cms/upload-image', '/api/inventory/ocr-scan'], express.json({ limit: '10mb' }));
+app.use(['/api/cms/upload-image', '/api/inventory/ocr-scan', '/api/pos/ocr-gcash', '/api/pos/upload-proof'], express.json({ limit: '10mb' }));
 app.use(express.json({ limit: '1mb' }));
 
 // Health checks used by Render and uptime monitoring.
@@ -126,7 +126,7 @@ app.use('/api/pos', looseLimiter, posRoutes); // pos.js applies its own auth for
 app.use('/api/inventory', requireAuth, inventoryRoutes);
 app.use('/api/recipes', requireAuth, recipesRoutes);
 app.use('/api/requests', requireAuth, createLimiter, requestsRoutes);
-app.use('/api/wastage', requireAuth, requireFeature('ReportWastage'), createLimiter, wastageRoutes);
+app.use('/api/wastage', requireAuth, createLimiter, wastageRoutes);
 app.use('/api/dashboard', requireAuth, dashboardRoutes);
 app.use('/api/audit', requireAuth, auditRoutes);
 app.use('/api/sales', requireAuth, salesRoutes);
@@ -134,9 +134,9 @@ app.use('/api/users', usersRoutes); // users.js applies its own granular per-rou
 app.use('/api/products', requireAuth, productsRoutes);
 app.use('/api/analytics', requireAuth, analyticsRoutes);
 app.use('/api/categories/settings', requireAuth, categorySettingsRoutes);
-app.use('/api/purchasing', requireAuth, requireFeature('PurchaseOrders'), purchasingRoutes);
-app.use('/api/purchase-orders', requireAuth, requireFeature('PurchaseOrders'), purchasingRoutes);
-app.use('/purchase-orders', generalLimiter, requireAuth, requireFeature('PurchaseOrders'), purchasingRoutes);
+app.use('/api/purchasing', requireAuth, purchasingRoutes);
+app.use('/api/purchase-orders', requireAuth, purchasingRoutes);
+app.use('/purchase-orders', generalLimiter, requireAuth, purchasingRoutes);
 app.use('/api/cms', looseLimiter, cmsRoutes);
 app.use('/api/features', requireAuth, featuresRoutes);
 

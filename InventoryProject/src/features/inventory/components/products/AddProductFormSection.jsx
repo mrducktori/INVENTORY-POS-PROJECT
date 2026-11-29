@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { CATEGORIES } from '../../../../utils/constants';
 import ProductOptionsEditor, { SizeOfferToggles } from './ProductOptionsEditor';
-import { getEffectiveSizes } from '../../hooks/sizeUtils';
+import { getEffectiveSizes, isStandaloneNoSize } from '../../hooks/sizeUtils';
 
 const AddProductFormSection = ({
   formData,
@@ -25,7 +25,9 @@ const AddProductFormSection = ({
       : CATEGORIES.filter((c) => c !== 'OTHERS');
 
   const effSizes = getEffectiveSizes(formData.sizes, categorySettings, formData.category);
-  const sizeCount = effSizes.length - (formData.hiddenSizes || []).filter((n) => effSizes.some((s) => s.name === n)).length;
+  const sizeCount = isStandaloneNoSize(formData.hiddenSizes)
+    ? 0
+    : effSizes.length - (formData.hiddenSizes || []).filter((n) => effSizes.some((s) => s.name === n)).length;
   const addOnCount = formData.add_ons?.length || 0;
 
   return (

@@ -555,3 +555,95 @@ export const scanInventoryDocument = async ({
     warnings: [...extraWarnings, ...matched.warnings]
   };
 };
+
+/** Extracts a clean GCash reference number from OCR text (supports 13-digit spaced or labeled Ref No). */
+export const extractGcashReferenceFromText = (rawText = "") => {
+  const text = String(rawText || "");
+  if (!text.trim()) return null;
+  const labeled = text.match(
+    /(?:ref(?:erence)?(?:\s*no\.?|\s*number|\s*#)?)\s*[:\-]?\s*([A-Z0-9][A-Z0-9\s\-]{5,26}[A-Z0-9])/i
+  );
+  if (labeled) {
+    const cleaned = labeled[1].replace(/[\s\-]+/g, "").trim();
+    if (cleaned.length >= 6 && cleaned.length <= 30) return cleaned;
+  }
+  const gcash13 = text.match(/\b(\d{4}\s?\d{3}\s?\d{6})\b/);
+  if (gcash13) {
+    return gcash13[1].replace(/\s+/g, "");
+  }
+  const longDigits = text.match(/\b(\d{9,16})\b/);
+  return longDigits ? longDigits[1] : null;
+};
+
+const callGeminiGcashOcr = async ({ base64Data, mimeType }) => {
+  const apiKeys = [
+    process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY,
+    process.env.GEMINI_API_KEY_BACKUP
+  ].filter(Boolean);
+  if (apiKeys.length === 0) return null;
+
+  const targetModel = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
+  const prompt = `Extract payment receipt fields from this Philippine GCash screenshot or receipt image.
+Return ONLY valid JSON matching:
+{
+  "reference_number": string | null,
+  "amount": number | null,
+  "sender_name": string | null,
+  "date_time": string | null,
+  "raw_text": string | null
+}
+Strip spaces inside reference_number (e.g. "0012 345 678901" -> "0012345678901").`;
+
+  const requestBody = {
+    contents: [{ parts: [{ text: prompt }, { inlineData: { mimeType, data: base64Data } }] }],
+    generationConfig: { temperature: 0.1, responseMimeType: "application/json" }
+  };
+
+  for (const apiKey of apiKeys) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:generateContent`;
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+        body: JSON.stringify(requestBody),
+        signal: AbortSignal.timeout(12000)
+      });
+      if (!response.ok) continue;
+      const data = await response.json();
+      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!text) continue;
+      const parsed = JSON.parse(text);
+      if (parsed && typeof parsed === "object") return parsed;
+    } catch (err) {
+      console.error("Gemini GCash OCR error:", err?.message || err);
+    }
+  }
+  return null;
+};
+
+export const scanGcashReceipt = async ({ base64Image = null, mimeType = null } = {}) => {
+  if (!base64Image || !String(base64Image).trim()) {
+    throw createHttpError(400, "Please upload a GCash receipt screenshot to scan.");
+  }
+  const validatedImage = validateImageInput(base64Image, mimeType);
+  const vision = await callGeminiGcashOcr(validatedImage);
+  const warnings = [];
+  let ref = vision?.reference_number ? String(vision.reference_number).replace(/\s+/g, "").trim() : "";
+  if (!ref && vision?.raw_text) {
+    ref = extractGcashReferenceFromText(vision.raw_text) || "";
+  }
+  if (!vision) {
+    warnings.push("OCR service unavailable right now. Please enter the GCash Reference # manually.");
+  } else if (!ref) {
+    warnings.push("Could not clearly read a GCash Reference # from this image. Please verify or enter it manually.");
+  }
+
+  return {
+    engine: vision ? "gemini_vision" : "unavailable",
+    reference_number: ref || null,
+    amount: Number.isFinite(Number(vision?.amount)) ? Number(vision.amount) : null,
+    sender_name: vision?.sender_name ? String(vision.sender_name).slice(0, 100) : null,
+    date_time: vision?.date_time ? String(vision.date_time).slice(0, 60) : null,
+    warnings
+  };
+};

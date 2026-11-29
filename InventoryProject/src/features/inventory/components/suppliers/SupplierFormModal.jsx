@@ -74,6 +74,7 @@ const SupplierFormModal = ({
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCat, setSelectedCat] = useState('All');
+  const [itemToAddId, setItemToAddId] = useState('');
   const [validationError, setValidationError] = useState('');
 
   const categorizedIngredients = useMemo(() => {
@@ -83,37 +84,47 @@ const SupplierFormModal = ({
     }));
   }, [ingredients]);
 
-  const filteredIngredients = useMemo(() => {
+  // Isolated catalog: display ONLY items this supplier currently offers.
+  const offeredIngredients = useMemo(() => {
     return categorizedIngredients.filter((ing) => {
+      if (!formData.items[ing.id]?.selected) return false;
       if (selectedCat !== 'All' && ing.category !== selectedCat) return false;
       if (!searchQuery.trim()) return true;
       return ing.name.toLowerCase().includes(searchQuery.toLowerCase());
     });
-  }, [categorizedIngredients, selectedCat, searchQuery]);
+  }, [categorizedIngredients, formData.items, selectedCat, searchQuery]);
 
-  const handleToggleItem = (ing) => {
-    setFormData((prev) => {
-      const current = prev.items[ing.id];
-      const isSelected = !!current?.selected;
+  // Unassigned master inventory items available to add explicitly.
+  const availableToAdd = useMemo(() => {
+    return categorizedIngredients
+      .filter((ing) => !formData.items[ing.id]?.selected)
+      .filter((ing) => selectedCat === 'All' || ing.category === selectedCat)
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [categorizedIngredients, formData.items, selectedCat]);
 
-      if (isSelected) {
-        const newItems = { ...prev.items };
-        delete newItems[ing.id];
-        return { ...prev, items: newItems };
-      } else {
-        return {
-          ...prev,
-          items: {
-            ...prev.items,
-            [ing.id]: {
-              selected: true,
-              price: ing.cost_per_purchase_unit || 0,
-              purchase_unit: ing.purchase_unit || 'Unit',
-              conversion_factor: ing.conversion_factor || 1
-            }
-          }
-        };
+  const handleAddOfferedItem = (ingId = itemToAddId) => {
+    const ing = ingredients.find((i) => String(i.id) === String(ingId));
+    if (!ing) return;
+    setFormData((prev) => ({
+      ...prev,
+      items: {
+        ...prev.items,
+        [ing.id]: {
+          selected: true,
+          price: ing.cost_per_purchase_unit || 0,
+          purchase_unit: ing.purchase_unit || 'Unit',
+          conversion_factor: ing.conversion_factor || 1
+        }
       }
+    }));
+    setItemToAddId('');
+  };
+
+  const handleRemoveOfferedItem = (ingId) => {
+    setFormData((prev) => {
+      const next = { ...prev.items };
+      delete next[ingId];
+      return { ...prev, items: next };
     });
   };
 
@@ -128,33 +139,6 @@ const SupplierFormModal = ({
         }
       }
     }));
-  };
-
-  const handleSelectAllFiltered = () => {
-    setFormData((prev) => {
-      const updated = { ...prev.items };
-      filteredIngredients.forEach((ing) => {
-        if (!updated[ing.id]) {
-          updated[ing.id] = {
-            selected: true,
-            price: ing.cost_per_purchase_unit || 0,
-            purchase_unit: ing.purchase_unit || 'Unit',
-            conversion_factor: ing.conversion_factor || 1
-          };
-        }
-      });
-      return { ...prev, items: updated };
-    });
-  };
-
-  const handleDeselectAllFiltered = () => {
-    setFormData((prev) => {
-      const updated = { ...prev.items };
-      filteredIngredients.forEach((ing) => {
-        delete updated[ing.id];
-      });
-      return { ...prev, items: updated };
-    });
   };
 
   const selectedCount = Object.keys(formData.items).length;
@@ -390,17 +374,39 @@ const SupplierFormModal = ({
               <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
                 <div>
                   <div className="text-sm font-bold text-zinc-900 uppercase tracking-wider">
-                    Supplied Materials & Price List
+                    Supplier Catalog ({selectedCount} {selectedCount === 1 ? 'Item' : 'Items'} Offered)
                   </div>
                   <div className="text-xs text-zinc-500 mt-0.5">
-                    Select ingredients this supplier provides and set agreed prices and packaging.
+                    Only items offered by this supplier are listed below. Add materials from master inventory as needed.
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-bold text-zinc-700 bg-zinc-100 px-3 py-1 rounded-full border border-zinc-200">
-                    {selectedCount} of {ingredients.length} items configured
-                  </span>
-                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center p-3 bg-zinc-50 border border-zinc-200 rounded-xl">
+                <select
+                  value={itemToAddId}
+                  onChange={(e) => setItemToAddId(e.target.value)}
+                  className="flex-1 px-3 py-2 border border-zinc-300 rounded-lg text-xs font-semibold bg-white text-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900"
+                >
+                  <option value="">
+                    {availableToAdd.length === 0
+                      ? 'All inventory items in this filter are already in catalog'
+                      : `Select an item from inventory to add (${availableToAdd.length} available)...`}
+                  </option>
+                  {availableToAdd.map((ing) => (
+                    <option key={ing.id} value={ing.id}>
+                      {ing.name} ({ing.unit}) — {ing.category}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={!itemToAddId}
+                  onClick={() => handleAddOfferedItem()}
+                  className="px-4 py-2 bg-zinc-900 hover:bg-black text-white rounded-lg text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+                >
+                  + Add to Catalog
+                </button>
               </div>
 
               <div className="flex flex-col sm:flex-row gap-2 justify-between items-start sm:items-center">
@@ -412,7 +418,7 @@ const SupplierFormModal = ({
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search material..."
+                    placeholder="Filter offered items..."
                     className="w-full pl-9 pr-3 py-1.5 border border-zinc-300 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-zinc-900 bg-white"
                   />
                 </div>
@@ -432,55 +438,37 @@ const SupplierFormModal = ({
                       {cat}
                     </button>
                   ))}
-                  <div className="h-4 w-px bg-zinc-300 mx-1 hidden sm:block" />
-                  <button
-                    type="button"
-                    onClick={handleSelectAllFiltered}
-                    className="text-[11px] font-bold text-zinc-700 hover:text-black underline cursor-pointer px-1"
-                  >
-                    Select Filtered
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleDeselectAllFiltered}
-                    className="text-[11px] font-bold text-zinc-400 hover:text-red-600 underline cursor-pointer px-1"
-                  >
-                    Clear Filtered
-                  </button>
                 </div>
               </div>
 
               <div className="border border-zinc-200 rounded-xl overflow-hidden divide-y divide-zinc-200 max-h-96 overflow-y-auto">
-                {filteredIngredients.map((ing) => {
-                  const itemConfig = formData.items[ing.id];
-                  const isChecked = !!itemConfig?.selected;
-                  const price = parseFloat(itemConfig?.price) || 0;
-                  const factor = parseFloat(itemConfig?.conversion_factor) || parseFloat(ing.conversion_factor) || 1;
-                  const costPerBase = factor > 0 ? price / factor : price;
+                {offeredIngredients.length === 0 ? (
+                  <div className="p-8 text-center text-xs font-medium text-zinc-500 bg-zinc-50/40">
+                    {selectedCount === 0
+                      ? 'No items in this supplier catalog yet. Select an item above to add it.'
+                      : 'No offered items match the current search/category filter.'}
+                  </div>
+                ) : (
+                  offeredIngredients.map((ing) => {
+                    const itemConfig = formData.items[ing.id];
+                    const price = parseFloat(itemConfig?.price) || 0;
+                    const factor = parseFloat(itemConfig?.conversion_factor) || parseFloat(ing.conversion_factor) || 1;
+                    const costPerBase = factor > 0 ? price / factor : price;
 
-                  return (
-                    <div
-                      key={ing.id}
-                      className={`p-3.5 transition-colors ${
-                        isChecked ? 'bg-zinc-50/80' : 'bg-white hover:bg-zinc-50/40'
-                      }`}
-                    >
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <label className="flex items-center gap-3 cursor-pointer select-none">
-                          <input
-                            type="checkbox"
-                            checked={isChecked}
-                            onChange={() => handleToggleItem(ing)}
-                            className="w-4 h-4 text-zinc-900 focus:ring-zinc-900 rounded border-zinc-300 cursor-pointer"
-                          />
-                          <div>
-                            <span className="font-bold text-sm text-zinc-900">{ing.name}</span>
-                            <span className="text-xs text-zinc-400 ml-2">Base: {ing.unit}</span>
+                    return (
+                      <div
+                        key={ing.id}
+                        className="p-3.5 bg-zinc-50/70 transition-colors"
+                      >
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div className="flex items-center gap-2.5">
+                            <div>
+                              <span className="font-bold text-sm text-zinc-900">{ing.name}</span>
+                              <span className="text-xs text-zinc-400 ml-2">Base: {ing.unit}</span>
+                            </div>
                           </div>
-                        </label>
 
-                        {isChecked && (
-                          <div className="flex flex-wrap items-center gap-2 sm:gap-3 pl-7 sm:pl-0">
+                          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
                             <div className="flex items-center gap-1.5">
                               <span className="text-[11px] font-bold text-zinc-500 uppercase">Unit:</span>
                               <input
@@ -506,7 +494,6 @@ const SupplierFormModal = ({
                               />
                             </div>
 
-                            {/* Price: Protected from admin edit when editing existing supplier */}
                             {editingSupplier ? (
                               <div className="flex items-center gap-1.5" title="Prices can only be modified by the supplier through their portal">
                                 <span className="text-[11px] font-bold text-zinc-500 uppercase">Price:</span>
@@ -534,12 +521,24 @@ const SupplierFormModal = ({
                             <div className="text-[11px] font-mono text-zinc-500 whitespace-nowrap hidden lg:block">
                               = ₱{costPerBase.toFixed(3)}/{ing.unit}
                             </div>
+
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveOfferedItem(ing.id)}
+                              title={`Remove ${ing.name} from supplier catalog`}
+                              aria-label={`Remove ${ing.name}`}
+                              className="p-1 text-zinc-400 hover:text-rose-600 rounded transition-colors cursor-pointer bg-transparent border-none"
+                            >
+                              <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                              </svg>
+                            </button>
                           </div>
-                        )}
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })
+                )}
               </div>
             </div>
           </div>

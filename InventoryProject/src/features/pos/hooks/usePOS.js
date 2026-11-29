@@ -14,7 +14,7 @@ import {
   validateItemsAgainstStock
 } from "../utils/posStockUtils";
 
-const DEFAULT_MODIFIERS = { sugar_level: "100%" };
+const DEFAULT_MODIFIERS = {};
 
 const buildCartItemId = (productId, hasSizes, cupSize, hasAddOns, addOnsMap, modifiers = null) => {
   if (!hasSizes && !hasAddOns) {
@@ -28,8 +28,8 @@ const buildCartItemId = (productId, hasSizes, cupSize, hasAddOns, addOnsMap, mod
         .sort()
         .join(",") || "none"
     : "none";
-  const sugar = modifiers?.sugar_level || DEFAULT_MODIFIERS.sugar_level;
-  return `${productId}-${sizeKey}-${addOnKey}-s:${sugar}${modifiers?.no_lid ? "-nolid" : ""}${modifiers?.no_straw ? "-nostraw" : ""}`;
+  const sugar = modifiers?.sugar_level ? `-s:${modifiers.sugar_level}` : "";
+  return `${productId}-${sizeKey}-${addOnKey}${sugar}${modifiers?.no_lid ? "-nolid" : ""}${modifiers?.no_straw ? "-nostraw" : ""}`;
 };
 
 const resolveConfiguredItemDetails = (product, options, categorySettings) => {
@@ -67,7 +67,7 @@ const resolveConfiguredItemDetails = (product, options, categorySettings) => {
 
   const normalizedModifiers = (hasSizes || hasAddOns)
     ? {
-        sugar_level: options.modifiers?.sugar_level || DEFAULT_MODIFIERS.sugar_level,
+        ...(options.modifiers?.sugar_level ? { sugar_level: options.modifiers.sugar_level } : {}),
         ...(options.modifiers?.no_lid ? { no_lid: true } : {}),
         ...(options.modifiers?.no_straw ? { no_straw: true } : {})
       }
@@ -284,18 +284,27 @@ export const usePOS = () => {
         add_ons: [...(product.add_ons || [])]
       };
 
-      if (catSettings) {
+      const hiddenList = Array.isArray(product.hidden_sizes) ? product.hidden_sizes : [];
+      const hiddenSet = new Set(hiddenList.map((n) => String(n || "").trim().toLowerCase()));
+      const isStandalone = hiddenSet.has("__no_size__");
+
+      if (isStandalone) {
+        virtualProduct.sizes = [];
+      } else if (catSettings) {
         if (catSettings.sizes && catSettings.sizes.length > 0 && virtualProduct.sizes.length === 0) {
-          virtualProduct.sizes = [...catSettings.sizes];
+          const filteredCat = catSettings.sizes.filter(
+            (s) => !hiddenSet.has(String(s?.name || "").trim().toLowerCase())
+          );
+          virtualProduct.sizes = filteredCat.length > 0 ? filteredCat : [...catSettings.sizes];
         }
-        if (catSettings.add_ons && catSettings.add_ons.length > 0) {
-          const existingNames = virtualProduct.add_ons.map((a) => a.name);
-          catSettings.add_ons.forEach((ca) => {
-            if (!existingNames.includes(ca.name)) {
-              virtualProduct.add_ons.push(ca);
-            }
-          });
-        }
+      }
+      if (catSettings?.add_ons && catSettings.add_ons.length > 0) {
+        const existingNames = virtualProduct.add_ons.map((a) => a.name);
+        catSettings.add_ons.forEach((ca) => {
+          if (!existingNames.includes(ca.name)) {
+            virtualProduct.add_ons.push(ca);
+          }
+        });
       }
       return virtualProduct;
     },
@@ -656,12 +665,17 @@ export const usePOS = () => {
     const virtualProduct = getVirtualProduct(liveProduct);
     setSelectedProduct(virtualProduct);
 
-    let defaultSize = "12 oz";
-    if (virtualProduct.sizes && virtualProduct.sizes.length > 0) {
-      const availableSize = summary?.sizeAvailability?.find(
-        (s) => s.cupRemaining === null || s.cupRemaining > 0
-      );
-      defaultSize = availableSize ? availableSize.name : virtualProduct.sizes[0].name;
+    const avail = getProductOptionsAvailability(virtualProduct, categorySettings);
+    let defaultSize = "";
+    if (avail.hasSizes) {
+      if (virtualProduct.sizes && virtualProduct.sizes.length > 0) {
+        const availableSize = summary?.sizeAvailability?.find(
+          (s) => s.cupRemaining === null || s.cupRemaining > 0
+        );
+        defaultSize = availableSize ? availableSize.name : virtualProduct.sizes[0].name;
+      } else {
+        defaultSize = "16 oz";
+      }
     }
 
     setProductOptions({
@@ -693,7 +707,7 @@ export const usePOS = () => {
       cupSize: item.cup_size || liveProduct.sizes?.[0]?.name || "12 oz",
       addOns: reconstructedAddOns,
       modifiers: {
-        sugar_level: item.modifiers?.sugar_level || DEFAULT_MODIFIERS.sugar_level,
+        ...(item.modifiers?.sugar_level ? { sugar_level: item.modifiers.sugar_level } : {}),
         ...(item.modifiers?.no_lid ? { no_lid: true } : {}),
         ...(item.modifiers?.no_straw ? { no_straw: true } : {})
       }
@@ -1030,6 +1044,7 @@ export const usePOS = () => {
       discount_amount: discountAmount,
       discount_type: resolvedDiscountType,
       discount_id_number: paymentData.discountIdNumber || "",
+      discount_id_photo_url: paymentData.discountIdPhotoUrl || "",
       customer_name: paymentData.customerName || "",
       promo_code: paymentData.promoCode || "",
       custom_discount_mode: paymentData.customDiscountMode || null,
@@ -1065,6 +1080,7 @@ export const usePOS = () => {
             label: discountLabel,
             customer_name: paymentData.customerName || null,
             discount_id_number: paymentData.discountIdNumber || null,
+            id_photo_url: paymentData.discountIdPhotoUrl || null,
             promo_code: paymentData.promoCode || null
           }
         : null);

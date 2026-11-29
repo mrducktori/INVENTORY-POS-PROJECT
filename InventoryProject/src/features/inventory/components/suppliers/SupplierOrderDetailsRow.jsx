@@ -1,8 +1,71 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { formatNum } from '../../../../utils/productUtils';
-import { formatDisplayDate } from '../../../../utils/dateUtils';
+import { formatDisplayDate, getManilaDateOnly } from '../../../../utils/dateUtils';
+import { INPUT_LIMITS } from '../../../../utils/validationUtils';
 
-const SupplierOrderDetailsRow = ({ po, onOpenReviewModal }) => {
+const SupplierOrderDetailsRow = ({ po, onOpenReviewModal, onSaveItemExpiries }) => {
+  const todayManila = getManilaDateOnly();
+  const canEditExpiries =
+    typeof onSaveItemExpiries === 'function' &&
+    !['Received', 'Cancelled', 'Declined', 'DECLINED'].includes(po.status);
+
+  const [draftExpiries, setDraftExpiries] = useState(() => {
+    const map = {};
+    (po.purchase_order_items || []).forEach((item) => {
+      map[item.id] = {
+        expiry_date: item.expiry_date ? String(item.expiry_date).split('T')[0] : '',
+        batch_code: item.batch_code || ''
+      };
+    });
+    return map;
+  });
+  const [savingExpiries, setSavingExpiries] = useState(false);
+  const [expiryMsg, setExpiryMsg] = useState({ type: '', text: '' });
+
+  const handleDraftChange = (itemId, field, value) => {
+    setDraftExpiries((prev) => ({
+      ...prev,
+      [itemId]: { ...(prev[itemId] || {}), [field]: value }
+    }));
+    if (expiryMsg.text) setExpiryMsg({ type: '', text: '' });
+  };
+
+  const handleSaveExpiries = async () => {
+    if (!onSaveItemExpiries) return;
+    const activeItems = (po.purchase_order_items || []).filter(
+      (item) =>
+        item.supplier_response?.status !== 'UNAVAILABLE' &&
+        !item.is_received &&
+        Number(item.quantity_received || 0) < Number(item.quantity || 0)
+    );
+    const payload = activeItems.map((item) => ({
+      item_id: item.id,
+      expiry_date: draftExpiries[item.id]?.expiry_date || null,
+      batch_code: (draftExpiries[item.id]?.batch_code || '').trim() || null
+    }));
+    const pastItem = activeItems.find((item) => {
+      const exp = draftExpiries[item.id]?.expiry_date;
+      return exp && exp < todayManila;
+    });
+    if (pastItem) {
+      setExpiryMsg({
+        type: 'error',
+        text: `Expiration date for ${pastItem.ingredients?.name || 'item'} cannot be in the past.`
+      });
+      return;
+    }
+    setSavingExpiries(true);
+    setExpiryMsg({ type: '', text: '' });
+    try {
+      await onSaveItemExpiries(po.id, payload);
+      setExpiryMsg({ type: 'success', text: 'Batch expiration dates saved.' });
+    } catch (err) {
+      setExpiryMsg({ type: 'error', text: err.message || 'Failed to save expiration dates.' });
+    } finally {
+      setSavingExpiries(false);
+    }
+  };
+
   return (
     <tr className="bg-[#fafafa] border-b border-gray-200">
       <td colSpan="6" className="p-0">
@@ -27,25 +90,57 @@ const SupplierOrderDetailsRow = ({ po, onOpenReviewModal }) => {
           </div>
 
           <div>
-            <div className="flex items-center justify-between mb-4">
-              <h4 className="m-0 text-xs font-bold text-gray-500 uppercase tracking-wider">
-                Items Ordered & Availability Status
-              </h4>
-              {po.status === 'Pending' && (
-                <button
-                  onClick={() => onOpenReviewModal(po)}
-                  className="text-xs font-bold text-zinc-900 hover:underline cursor-pointer"
-                >
-                  <span className="inline-flex items-center gap-1.5">Review / Change Availability <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M14 5l7 7m0 0l-7 7m7-7H3" /></svg></span>
-                </button>
-              )}
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <div>
+                <h4 className="m-0 text-xs font-bold text-gray-500 uppercase tracking-wider">
+                  Items Ordered, Availability & Batch Expiration Dates
+                </h4>
+                {canEditExpiries && (
+                  <p className="m-0 text-[11px] text-gray-500 mt-0.5">
+                    Encode batch expiration dates before marking this order for delivery.
+                  </p>
+                )}
+              </div>
+              <div className="flex items-center gap-3">
+                {po.status === 'Pending' && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenReviewModal(po)}
+                    className="text-xs font-bold text-zinc-900 hover:underline cursor-pointer bg-transparent border-none"
+                  >
+                    <span className="inline-flex items-center gap-1.5">Review / Change Availability <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M14 5l7 7m0 0l-7 7m7-7H3" /></svg></span>
+                  </button>
+                )}
+                {canEditExpiries && (
+                  <button
+                    type="button"
+                    disabled={savingExpiries}
+                    onClick={handleSaveExpiries}
+                    className="px-3.5 py-1.5 bg-zinc-900 hover:bg-black text-white rounded-lg text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    {savingExpiries ? 'Saving...' : 'Save Expiry Dates'}
+                  </button>
+                )}
+              </div>
             </div>
-            <div className="bg-white border border-gray-200 rounded-xl overflow-hidden shadow-sm">
+
+            {expiryMsg.text && (
+              <div className={`mb-3 px-3.5 py-2 rounded-lg text-xs font-bold border ${
+                expiryMsg.type === 'error'
+                  ? 'bg-rose-50 text-rose-800 border-rose-200'
+                  : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+              }`}>
+                {expiryMsg.text}
+              </div>
+            )}
+
+            <div className="bg-white border border-gray-200 rounded-xl overflow-x-auto shadow-sm">
               <table className="w-full text-left border-collapse">
                 <thead className="bg-gray-50/80">
                   <tr>
                     <th className="px-5 py-3 text-[10px] font-extrabold text-gray-500 uppercase tracking-wider">Item Description</th>
                     <th className="px-5 py-3 text-[10px] font-extrabold text-gray-500 uppercase tracking-wider">Availability Status</th>
+                    <th className="px-5 py-3 text-[10px] font-extrabold text-gray-500 uppercase tracking-wider">Batch Expiry & Lot #</th>
                     <th className="px-5 py-3 text-[10px] font-extrabold text-gray-500 uppercase tracking-wider text-right">Quantity Ordered</th>
                     <th className="px-5 py-3 text-[10px] font-extrabold text-gray-500 uppercase tracking-wider text-right">Unit Price</th>
                     <th className="px-5 py-3 text-[10px] font-extrabold text-gray-500 uppercase tracking-wider text-right">Total</th>
@@ -55,6 +150,11 @@ const SupplierOrderDetailsRow = ({ po, onOpenReviewModal }) => {
                   {po.purchase_order_items?.map(item => {
                     const resp = item.supplier_response;
                     const dec = item.shop_decision;
+                    const isUnavailable = resp?.status === 'UNAVAILABLE';
+                    const isFullyReceived = item.is_received || Number(item.quantity_received || 0) >= Number(item.quantity || 0);
+                    const isPerishable = !(item.ingredients?.is_perishable === false || item.ingredients?.is_perishable === 'false');
+                    const draft = draftExpiries[item.id] || { expiry_date: '', batch_code: '' };
+                    const hasValidExp = Boolean(draft.expiry_date && draft.expiry_date >= todayManila);
 
                     return (
                       <tr key={item.id} className="hover:bg-gray-50/50 transition-colors">
@@ -108,6 +208,45 @@ const SupplierOrderDetailsRow = ({ po, onOpenReviewModal }) => {
                             <span className="text-xs text-zinc-400 font-medium italic">
                               Awaiting review
                             </span>
+                          )}
+                        </td>
+                        <td className="px-5 py-4">
+                          {isUnavailable ? (
+                            <span className="text-xs text-zinc-400 italic">Unavailable</span>
+                          ) : isFullyReceived || !canEditExpiries ? (
+                            <div className="text-xs text-zinc-700 font-medium">
+                              <div>{item.expiry_date ? formatDisplayDate(item.expiry_date) : (isPerishable ? 'Not encoded' : 'No expiry')}</div>
+                              {item.batch_code && <div className="text-[10px] text-zinc-500 font-mono">Lot: {item.batch_code}</div>}
+                            </div>
+                          ) : (
+                            <div className="flex flex-col gap-1.5 min-w-[180px]">
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="date"
+                                  min={todayManila}
+                                  value={draft.expiry_date}
+                                  onChange={(e) => handleDraftChange(item.id, 'expiry_date', e.target.value)}
+                                  className="px-2 py-1 border border-zinc-300 rounded text-xs font-semibold bg-white text-zinc-900 focus:outline-none focus:ring-1 focus:ring-zinc-900"
+                                />
+                                {isPerishable && (
+                                  <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                    hasValidExp
+                                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                      : 'bg-amber-50 text-amber-800 border border-amber-200'
+                                  }`}>
+                                    {hasValidExp ? 'Ready' : 'Required'}
+                                  </span>
+                                )}
+                              </div>
+                              <input
+                                type="text"
+                                maxLength={INPUT_LIMITS.BATCH_CODE_MAX_LEN}
+                                value={draft.batch_code}
+                                onChange={(e) => handleDraftChange(item.id, 'batch_code', e.target.value)}
+                                placeholder="Lot / Batch # (optional)"
+                                className="px-2 py-1 border border-zinc-200 rounded text-[11px] font-mono bg-zinc-50 focus:bg-white focus:outline-none focus:ring-1 focus:ring-zinc-900"
+                              />
+                            </div>
                           )}
                         </td>
                         <td className="px-5 py-4 text-sm font-medium text-gray-600 text-right">

@@ -38,6 +38,8 @@ ALTER TABLE public.kds_tickets ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.pos_shifts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.stocktake_sessions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.stocktake_items ENABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS public.requests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS public.employee_shifts ENABLE ROW LEVEL SECURITY;
 
 -- Separately: confirm in Supabase Dashboard -> Storage -> Policies that the `cms-images`
 -- bucket's INSERT policy (used by direct browser uploads in PosSettingsModal.jsx and

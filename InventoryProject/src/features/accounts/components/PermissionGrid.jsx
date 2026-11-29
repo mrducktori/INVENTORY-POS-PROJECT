@@ -1,5 +1,5 @@
 import React from 'react';
-import { PERMISSION_GROUPS } from '../../../utils/permissions';
+import { PERMISSION_GROUPS, isFeatureDisabled } from '../../../utils/permissions';
 
 const CheckIcon = () => (
   <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -60,18 +60,24 @@ const PermissionGrid = ({ value = [], onChange, disabled = false }) => {
             <div className="p-2 flex flex-col">
               {group.pages.map((page) => {
                 const checked = value.includes(page.key);
+                const featureOff = isFeatureDisabled(page.key);
                 return (
                   <button
                     key={page.key}
                     type="button"
                     onClick={() => toggle(page.key)}
                     disabled={disabled}
-                    className={`flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm text-left transition-colors cursor-pointer disabled:cursor-not-allowed ${
+                    className={`flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-lg text-sm text-left transition-colors cursor-pointer disabled:cursor-not-allowed ${
                       checked ? 'text-zinc-900 font-semibold' : 'text-zinc-500 hover:bg-zinc-50'
                     }`}
                   >
-                    <Checkbox checked={checked} />
-                    {page.label}
+                    <span className="flex items-center gap-2.5">
+                      <Checkbox checked={checked} />
+                      <span>{page.label}</span>
+                    </span>
+                    {featureOff && (
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">Off</span>
+                    )}
                   </button>
                 );
               })}

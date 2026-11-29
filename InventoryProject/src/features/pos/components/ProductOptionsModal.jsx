@@ -10,22 +10,8 @@ import {
 const DEFAULT_SIZES = ["16 oz", "22 oz"];
 const DEFAULT_ADDONS = ["Pearl", "Nata", "Jelly", "Pudding", "Whipped Cream", "Extra Espresso"];
 
-const getSizeScaledQty = (recipeRow, cupSize, selectedSizeObj, allSizes = []) => {
-  const resolved = resolveRecipeQuantityForSize(recipeRow, cupSize, selectedSizeObj);
-  if (!/^22\s*oz$/i.test(String(cupSize || "").trim())) {
-    return resolved;
-  }
-
-  // If the DB/util already scaled 22 oz differently from 16 oz, use that exact value
-  const base16Obj = allSizes.find((s) => /^16\s*oz$/i.test(String(s?.name || "").trim())) || null;
-  const base16Qty = resolveRecipeQuantityForSize(recipeRow, "16 oz", base16Obj);
-  if (Math.abs(resolved - base16Qty) > 0.0001) {
-    return resolved;
-  }
-
-  // Otherwise apply the 22oz / 16oz (1.375x) cup ratio fallback
-  return base16Qty * (22 / 16);
-};
+const getSizeScaledQty = (recipeRow, cupSize, selectedSizeObj) =>
+  resolveRecipeQuantityForSize(recipeRow, cupSize, selectedSizeObj);
 
 const ProductOptionsModal = ({
   selectedProduct,
@@ -47,13 +33,14 @@ const ProductOptionsModal = ({
   useFocusTrap(dialogRef, Boolean(selectedProduct), onClose);
 
   const sizesList = useMemo(() => {
+    if (!optionsAvailability?.hasSizes) return [];
     const raw =
       selectedProduct?.sizes?.length > 0
         ? selectedProduct.sizes.map((s) => s.name)
         : DEFAULT_SIZES;
     const filtered = raw.filter((s) => !/^12\s*oz$/i.test(String(s || "").trim()));
-    return filtered.length > 0 ? filtered : DEFAULT_SIZES;
-  }, [selectedProduct]);
+    return filtered.length > 0 ? filtered : raw;
+  }, [selectedProduct, optionsAvailability?.hasSizes]);
 
   // Auto-correct cupSize if parent state defaulted to 12 oz, and strip sugar_level
   useEffect(() => {
@@ -138,7 +125,8 @@ const ProductOptionsModal = ({
         const sz = selectedProduct.sizes.find((s) => s.name === productOptions.cupSize);
         if (sz) price += parseFloat(sz.price_add || 0);
       } else {
-        if (productOptions.cupSize === "22 oz") price += 10;
+        if (productOptions.cupSize === "16 oz") price += 10;
+        if (productOptions.cupSize === "22 oz") price += 20;
       }
     }
     if (optionsAvailability.hasAddOns) {

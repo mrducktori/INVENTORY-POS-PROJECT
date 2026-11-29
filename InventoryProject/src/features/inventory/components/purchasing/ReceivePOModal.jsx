@@ -2,7 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { formatNum } from '../../../../utils/productUtils';
 import InfoTip from '../../../../components/shared/InfoTip';
 import OcrScannerPanel from '../../../../components/shared/OcrScannerPanel';
-import { getManilaDateOnly, addDaysManila } from '../../../../utils/dateUtils';
+import { formatDisplayDate, getManilaDateOnly, addDaysManila } from '../../../../utils/dateUtils';
 import { INPUT_LIMITS } from '../../../../utils/validationUtils';
 import { useEscapeGuard } from '../../../../components/shared/useEscapeGuard';
 import UnsavedNotice from '../../../../components/shared/UnsavedNotice';
@@ -11,20 +11,26 @@ const ReceivePOModal = ({ po, onClose, onSubmit }) => {
   const [initialItems] = useState(() => {
     const todayManila = getManilaDateOnly();
     return (po.purchase_order_items || []).map(item => {
+      const isFullyReceivedAlready = item.is_received || (item.quantity_received || 0) >= (item.quantity || 0);
       const rawPerishable = item.ingredients?.is_perishable;
       const isPerishable = rawPerishable === false || rawPerishable === 'false' ? false : true;
+      const supplierExpiry = item.expiry_date ? String(item.expiry_date).split('T')[0] : '';
       const shelfDays = Number(item.ingredients?.default_shelf_life_days) || 0;
-      const defaultExpiry = isPerishable && shelfDays > 0 ? addDaysManila(todayManila, shelfDays) : '';
+      const defaultExpiry = supplierExpiry || (isPerishable && shelfDays > 0 ? addDaysManila(todayManila, shelfDays) : '');
       return {
         ...item,
-        received_now: Math.max(1, (item.quantity || 1) - (item.quantity_received || 0)),
+        received_now: isFullyReceivedAlready ? 0 : Math.max(1, (item.quantity || 1) - (item.quantity_received || 0)),
         expiry_date: defaultExpiry,
-        batch_code: ''
+        batch_code: item.batch_code || '',
+        has_supplier_expiry: Boolean(supplierExpiry),
+        expiry_verified: false,
+        editing_supplier_expiry: false
       };
     });
   });
   const [items, setItems] = useState(initialItems);
   const [saving, setSaving] = useState(false);
+  const [submitError, setSubmitError] = useState('');
   const [isReviewStep, setIsReviewStep] = useState(false);
   const [ocrFeedback, setOcrFeedback] = useState('');
 
@@ -114,11 +120,11 @@ const ReceivePOModal = ({ po, onClose, onSubmit }) => {
   const todayManila = getManilaDateOnly();
   const isPerishableItem = (item) => !(item.ingredients?.is_perishable === false || item.ingredients?.is_perishable === 'false');
   const itemsToSubmit = items
-    .filter(item => item.received_now > 0)
+    .filter(item => !(item.is_received || (item.quantity_received || 0) >= (item.quantity || 0)) && item.received_now > 0)
     .map(item => ({
       ...item,
       quantity_received_now: item.received_now,
-      expiry_date: isPerishableItem(item) ? item.expiry_date || null : null,
+      expiry_date: isPerishableItem(item) ? item.expiry_date || null : (item.expiry_date || null),
       batch_code: item.batch_code?.trim() || null
     }));
 
@@ -129,6 +135,9 @@ const ReceivePOModal = ({ po, onClose, onSubmit }) => {
     if (!isPerishableItem(item)) return '';
     if (!item.expiry_date) return 'Expiration date is required for perishable items.';
     if (item.expiry_date < todayManila) return 'Expiration date cannot be in the past.';
+    if (item.has_supplier_expiry && !item.editing_supplier_expiry && !item.expiry_verified) {
+      return 'Confirm supplier-encoded expiration date matches physical stock.';
+    }
     return '';
   };
   const hasExpiryErrors = itemsToSubmit.some(expiryError);
@@ -136,13 +145,17 @@ const ReceivePOModal = ({ po, onClose, onSubmit }) => {
   const handleProceedToReview = (e) => {
     e.preventDefault();
     if (itemsToSubmit.length === 0 || hasExpiryErrors) return;
+    setSubmitError('');
     setIsReviewStep(true);
   };
 
   const handleFinalSubmit = async () => {
     setSaving(true);
+    setSubmitError('');
     try {
       await onSubmit(po.id, newStatus, itemsToSubmit);
+    } catch (err) {
+      setSubmitError(err?.message || 'Failed to receive stock.');
     } finally {
       setSaving(false);
     }
@@ -258,9 +271,20 @@ const ReceivePOModal = ({ po, onClose, onSubmit }) => {
 
                       {!isFullyReceivedAlready && (
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-zinc-100">
-                          <div className="flex flex-col gap-1">
+                          <div className="flex flex-col gap-1.5">
                             <div className="flex items-center justify-between">
-                              <label className="text-[11px] font-bold text-zinc-500 uppercase tracking-wider">Expiration Date</label>
+                              <label className="text-[11px] font-bold text-zinc-500 uppercase tracking-wider">
+                                {item.has_supplier_expiry && !item.editing_supplier_expiry ? 'Supplier-Encoded Expiration' : 'Expiration Date'}
+                              </label>
+                              {item.has_supplier_expiry && isPerishableItem(item) && (
+                                <button
+                                  type="button"
+                                  onClick={() => setItems(prev => prev.map(x => x.id === item.id ? { ...x, editing_supplier_expiry: !x.editing_supplier_expiry } : x))}
+                                  className="text-[11px] font-semibold text-zinc-500 hover:text-zinc-900 cursor-pointer bg-transparent border-none p-0"
+                                >
+                                  {item.editing_supplier_expiry ? 'Use supplier date' : 'Adjust date'}
+                                </button>
+                              )}
                               {item.expiry_date && !isPerishableItem(item) && (
                                 <button
                                   type="button"
@@ -271,15 +295,37 @@ const ReceivePOModal = ({ po, onClose, onSubmit }) => {
                                 </button>
                               )}
                             </div>
-                            <input
-                              type="date"
-                              min={todayManila}
-                              required={isPerishableItem(item) && item.received_now > 0}
-                              disabled={!isPerishableItem(item)}
-                              value={item.expiry_date || ''}
-                              onChange={(e) => handleExpiryChange(item.id, e.target.value)}
-                              className="px-3 py-1.5 border border-zinc-300 rounded-lg text-xs font-semibold text-zinc-900 bg-white focus:outline-none focus:ring-2 focus:ring-zinc-900 disabled:bg-zinc-100 disabled:text-zinc-400"
-                            />
+
+                            {item.has_supplier_expiry && !item.editing_supplier_expiry ? (
+                              <div className="space-y-1.5">
+                                <div className="px-3 py-1.5 rounded-lg bg-zinc-100 border border-zinc-200 text-xs font-bold text-zinc-900 flex items-center justify-between">
+                                  <span>{formatDisplayDate(item.expiry_date)}</span>
+                                  <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">Supplier</span>
+                                </div>
+                                {isPerishableItem(item) && item.received_now > 0 && (
+                                  <label className="flex items-center gap-2 text-xs font-semibold text-zinc-800 cursor-pointer select-none">
+                                    <input
+                                      type="checkbox"
+                                      checked={Boolean(item.expiry_verified)}
+                                      onChange={(e) => setItems(prev => prev.map(x => x.id === item.id ? { ...x, expiry_verified: e.target.checked } : x))}
+                                      className="w-3.5 h-3.5 accent-zinc-900 rounded cursor-pointer"
+                                    />
+                                    <span>Verify expiry matches physical delivery</span>
+                                  </label>
+                                )}
+                              </div>
+                            ) : (
+                              <input
+                                type="date"
+                                min={todayManila}
+                                required={isPerishableItem(item) && item.received_now > 0}
+                                disabled={!isPerishableItem(item)}
+                                value={item.expiry_date || ''}
+                                onChange={(e) => handleExpiryChange(item.id, e.target.value)}
+                                className="px-3 py-1.5 border border-zinc-300 rounded-lg text-xs font-semibold text-zinc-900 bg-white focus:outline-none focus:ring-2 focus:ring-zinc-900 disabled:bg-zinc-100 disabled:text-zinc-400"
+                              />
+                            )}
+
                             {!isPerishableItem(item) ? (
                               <span className="text-[11px] text-zinc-500 font-medium">Does not expire</span>
                             ) : item.received_now > 0 && expiryError(item) ? (
@@ -333,6 +379,11 @@ const ReceivePOModal = ({ po, onClose, onSubmit }) => {
         ) : (
           <div className="flex flex-col overflow-hidden min-h-0 flex-1">
             <div className="p-6 overflow-y-auto flex-1 flex flex-col gap-4">
+              {submitError && (
+                <div className="px-4 py-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-800">
+                  {submitError}
+                </div>
+              )}
               <div className={`px-4 py-3 rounded-xl border flex items-center justify-between ${
                 newStatus === 'Received'
                   ? 'bg-emerald-50 border-emerald-200 text-emerald-900'

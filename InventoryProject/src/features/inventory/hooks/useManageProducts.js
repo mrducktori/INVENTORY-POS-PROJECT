@@ -341,7 +341,9 @@ export const useManageProducts = () => {
     }
 
     if (!forceCreate) {
-      const similarityMatch = checkDuplicateOrSimilar(formData.name, products, null, trimmedCategory);
+      const similarityMatch = checkDuplicateOrSimilar(formData.name, products, null, trimmedCategory, {
+        allowExactOverride: true
+      });
       if (similarityMatch?.isHardDuplicate) {
         setMessage(`Error: "${similarityMatch.matchName}" already exists under category "${similarityMatch.matchCategory}". Duplicate items in the same category are not allowed.`);
         return;
@@ -349,8 +351,14 @@ export const useManageProducts = () => {
       if (similarityMatch) {
         setConfirmConfig({
           isOpen: true,
-          title: similarityMatch.isDifferentCategory ? 'Same Name in Different Category' : 'Similar Product Detected',
-          message: similarityMatch.isDifferentCategory
+          title: similarityMatch.isSameCategoryExact
+            ? 'Duplicate Product Name'
+            : similarityMatch.isDifferentCategory
+            ? 'Same Name in Different Category'
+            : 'Similar Product Detected',
+          message: similarityMatch.isSameCategoryExact
+            ? `WARNING: "${similarityMatch.matchName}" already exists under "${similarityMatch.matchCategory}". Are you sure you want to add another entry with this name?`
+            : similarityMatch.isDifferentCategory
             ? `WARNING: "${similarityMatch.matchName}" already exists in category "${similarityMatch.matchCategory}". Are you sure you want to add it under "${trimmedCategory}"?`
             : `WARNING: The product "${similarityMatch.matchName}" (${similarityMatch.matchCategory}) sounds very similar to what you're adding. Are you sure you want to proceed?`,
           onConfirm: () => {
@@ -581,7 +589,9 @@ export const useManageProducts = () => {
       sameKey(trimmedCategory || 'GENERAL') === sameKey(selectedProduct.category || 'GENERAL');
 
     if (!forceUpdate && !identityUnchanged) {
-      const similarityMatch = checkDuplicateOrSimilar(editName, products, selectedProduct.id, trimmedCategory);
+      const similarityMatch = checkDuplicateOrSimilar(editName, products, selectedProduct.id, trimmedCategory, {
+        allowExactOverride: true
+      });
       if (similarityMatch?.isHardDuplicate) {
         setMessage(`Error: "${similarityMatch.matchName}" already exists under category "${similarityMatch.matchCategory}". Duplicate items in the same category are not allowed.`);
         return;
@@ -589,8 +599,14 @@ export const useManageProducts = () => {
       if (similarityMatch) {
         setConfirmConfig({
           isOpen: true,
-          title: similarityMatch.isDifferentCategory ? 'Same Name in Different Category' : 'Similar Product Detected',
-          message: similarityMatch.isDifferentCategory
+          title: similarityMatch.isSameCategoryExact
+            ? 'Duplicate Product Name'
+            : similarityMatch.isDifferentCategory
+            ? 'Same Name in Different Category'
+            : 'Similar Product Detected',
+          message: similarityMatch.isSameCategoryExact
+            ? `WARNING: "${similarityMatch.matchName}" already exists under "${similarityMatch.matchCategory}". Do you still want to save this product with the same name?`
+            : similarityMatch.isDifferentCategory
             ? `WARNING: "${similarityMatch.matchName}" already exists in category "${similarityMatch.matchCategory}". Do you still want to update this product under "${trimmedCategory}"?`
             : `WARNING: The name sounds very similar to an existing product "${similarityMatch.matchName}" (${similarityMatch.matchCategory}). Do you still want to update?`,
           onConfirm: () => {

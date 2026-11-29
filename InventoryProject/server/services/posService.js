@@ -156,12 +156,19 @@ const buildCatalogMaps = (products = [], recipes = [], ingredients = [], categor
 const normalizeCategoryKey = (category) =>
   String(category || "").trim().replace(/\s+/g, " ").toUpperCase();
 
+export const NO_SIZE_SENTINEL = "__NO_SIZE__";
+
 // A product's own sizes win; otherwise it inherits its category's. hidden_sizes are toggled off.
-// Never returns an empty list because of toggling: if every size were hidden, show them all.
+// "__NO_SIZE__" explicitly marks a standalone item with no cup sizes.
+// Without "__NO_SIZE__", if every size were hidden accidentally, fall back to showing all.
 export const effectiveSizes = (product, categorySizes) => {
+  const rawHidden = Array.isArray(product?.hidden_sizes) ? product.hidden_sizes : [];
+  const hidden = new Set(rawHidden.map((n) => String(n).trim().toLowerCase()));
+  if (hidden.has(NO_SIZE_SENTINEL.toLowerCase())) {
+    return [];
+  }
   const own = Array.isArray(product?.sizes) ? product.sizes : [];
   const all = own.length > 0 ? own : (Array.isArray(categorySizes) ? categorySizes : []);
-  const hidden = new Set((Array.isArray(product?.hidden_sizes) ? product.hidden_sizes : []).map((n) => String(n).trim().toLowerCase()));
   const shown = all.filter((s) => !hidden.has(String(s?.name || "").trim().toLowerCase()));
   return shown.length > 0 ? shown : all;
 };

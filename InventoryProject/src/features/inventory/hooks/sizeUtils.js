@@ -1,3 +1,9 @@
+export const NO_SIZE_SENTINEL = '__NO_SIZE__';
+
+export const isStandaloneNoSize = (hiddenSizes = []) =>
+  Array.isArray(hiddenSizes) &&
+  hiddenSizes.some((n) => String(n || '').trim().toLowerCase() === NO_SIZE_SENTINEL.toLowerCase());
+
 // Own sizes if the product has any, else the category's sizes.
 export const getEffectiveSizes = (ownSizes, categorySettings, categoryName) => {
   if (Array.isArray(ownSizes) && ownSizes.length > 0) return ownSizes;

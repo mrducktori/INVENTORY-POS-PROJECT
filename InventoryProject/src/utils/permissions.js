@@ -100,6 +100,7 @@ export const canAccess = (user, tab) => {
     return user.role === 'Owner' || user.role === 'Admin';
   }
   if (baseTab === 'AccountManager') {
+    if (subTab === 'PINS' && disabledFeatures.has('POS')) return false;
     return user.role === 'Owner' || user.role === 'Admin';
   }
   if (user.role === 'Owner' || user.role === 'Admin') return true;

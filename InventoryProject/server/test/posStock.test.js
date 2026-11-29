@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as pos from "../services/posService.js";
 import * as ops from "../services/posOperationsService.js";
+import { isPurchaseOrderOverdue } from "../services/purchasingService.js";
+import { extractGcashReferenceFromText } from "../services/ocrService.js";
 
 test("relative stock math", () => {
   assert.equal(pos.computeNextProductStock(5, -3), 2);
@@ -35,12 +37,15 @@ test("shift ownership", () => {
   assert.throws(() => ops.assertCanAccessShift({ cashier_id: "u1" }, { id: "u2", role: "Staff" }), { status: 403 });
 });
 
-test("effectiveSizes: inherits category, hides toggled-off, never empties", () => {
+test("effectiveSizes: inherits category, hides toggled-off, never empties without sentinel, supports single & __NO_SIZE__", () => {
   const cat = [{ name: "12 oz" }, { name: "16 oz" }, { name: "22 oz" }];
   assert.deepEqual(pos.effectiveSizes({ sizes: [] }, cat).map((s) => s.name), ["12 oz", "16 oz", "22 oz"]);
   assert.deepEqual(pos.effectiveSizes({ sizes: [], hidden_sizes: ["22 OZ"] }, cat).map((s) => s.name), ["12 oz", "16 oz"]);
   assert.deepEqual(pos.effectiveSizes({ sizes: [{ name: "16 oz" }] }, cat).map((s) => s.name), ["16 oz"]);
+  assert.deepEqual(pos.effectiveSizes({ sizes: [{ name: "Large", price_add: 0 }] }, cat).map((s) => s.name), ["Large"]);
   assert.equal(pos.effectiveSizes({ sizes: [], hidden_sizes: ["12 oz", "16 oz", "22 oz"] }, cat).length, 3);
+  assert.deepEqual(pos.effectiveSizes({ sizes: [{ name: "16 oz" }], hidden_sizes: ["__NO_SIZE__"] }, cat), []);
+  assert.deepEqual(pos.effectiveSizes({ sizes: [], hidden_sizes: ["__no_size__"] }, cat), []);
 });
 
 test("Senior/PWD discounts are locked by law whatever settings say", () => {
@@ -89,4 +94,159 @@ test("manager PIN rate limit counts an attempt before its async work, closing a 
   // Once the 10-attempt budget is reserved, the rest must be rejected for being over the limit,
   // not for simply having the wrong PIN.
   assert.ok(rateLimited >= 5, `expected several 429s once the budget is used up, got ${rateLimited}`);
+});
+
+test("Senior/PWD discounts require customer name, ID number, and safe ID photo URL", () => {
+  assert.throws(
+    () =>
+      ops.validateAndComputeDiscount({
+        subtotal: 224,
+        discount_type: "SENIOR",
+        customer_name: "Maria Santos",
+        discount_id_number: "SC-12345",
+        discount_id_photo_url: ""
+      }),
+    { status: 400 }
+  );
+
+  assert.throws(
+    () =>
+      ops.validateAndComputeDiscount({
+        subtotal: 224,
+        discount_type: "PWD",
+        customer_name: "Juan Dela Cruz",
+        discount_id_number: "PWD-999",
+        discount_id_photo_url: "javascript:alert(1)"
+      }),
+    { status: 400 }
+  );
+
+  const valid = ops.validateAndComputeDiscount({
+    subtotal: 224,
+    discount_type: "SENIOR",
+    customer_name: "Maria Santos",
+    discount_id_number: "SC-12345",
+    discount_id_photo_url: "https://example.supabase.co/storage/v1/object/public/pos-proofs/sc-id.jpg"
+  });
+  assert.equal(
+    valid.discount_details.id_photo_url,
+    "https://example.supabase.co/storage/v1/object/public/pos-proofs/sc-id.jpg"
+  );
+  assert.equal(valid.discount_details.customer_name, "Maria Santos");
+  assert.equal(valid.discount_details.discount_id_number, "SC-12345");
+});
+
+test("validateAndNormalizePayments: restricts methods to CASH, GCASH, SPLIT (Cash+GCash)", () => {
+  for (const legacy of ["CARD", "MAYA", "QRPH"]) {
+    assert.throws(
+      () =>
+        ops.validateAndNormalizePayments({
+          payment_method: legacy,
+          transaction_reference: "REF12345",
+          finalTotal: 150
+        }),
+      { status: 400 }
+    );
+    assert.throws(
+      () =>
+        ops.validateAndNormalizePayments({
+          payment_method: "SPLIT",
+          finalTotal: 150,
+          payments: [
+            { method: "CASH", amount: 50 },
+            { method: legacy, amount: 100, reference_number: "REF12345" }
+          ]
+        }),
+      { status: 400 }
+    );
+  }
+
+  const cashRes = ops.validateAndNormalizePayments({
+    payment_method: "CASH",
+    amount_received: 200,
+    finalTotal: 150
+  });
+  assert.equal(cashRes.payment_method, "CASH");
+  assert.equal(cashRes.change_amount, 50);
+
+  const gcashRes = ops.validateAndNormalizePayments({
+    payment_method: "GCASH",
+    transaction_reference: "0012345678901",
+    finalTotal: 150
+  });
+  assert.equal(gcashRes.payment_method, "GCASH");
+  assert.equal(gcashRes.transaction_reference, "0012345678901");
+
+  const splitCashFirst = ops.validateAndNormalizePayments({
+    payment_method: "SPLIT",
+    finalTotal: 150,
+    payments: [
+      { method: "CASH", amount: 60 },
+      { method: "GCASH", amount: 100, reference_number: "GC99887766" }
+    ]
+  });
+  assert.equal(splitCashFirst.payment_method, "SPLIT");
+  assert.equal(splitCashFirst.amount_received, 160);
+  assert.equal(splitCashFirst.change_amount, 10);
+  assert.equal(splitCashFirst.payments.length, 2);
+
+  const splitGcashFirst = ops.validateAndNormalizePayments({
+    payment_method: "SPLIT",
+    finalTotal: 150,
+    payments: [
+      { method: "GCASH", amount: 50, reference_number: "GC11223344" },
+      { method: "CASH", amount: 100 }
+    ]
+  });
+  assert.equal(splitGcashFirst.payment_method, "SPLIT");
+  assert.equal(splitGcashFirst.amount_received, 150);
+  assert.equal(splitGcashFirst.change_amount, 0);
+});
+
+test("isPurchaseOrderOverdue: enforces 24h late-day creation grace and terminal exemption", () => {
+  const nowMs = Date.now();
+  const basePo = { status: "Pending", expected_date: "2020-01-01" };
+
+  assert.equal(
+    isPurchaseOrderOverdue({ ...basePo, created_at: new Date(nowMs - 2 * 3600 * 1000).toISOString() }, nowMs),
+    false
+  );
+  assert.equal(
+    isPurchaseOrderOverdue({ ...basePo, created_at: new Date(nowMs - 26 * 3600 * 1000).toISOString() }, nowMs),
+    true
+  );
+  for (const terminal of ["Received", "Cancelled", "Declined", "DECLINED"]) {
+    assert.equal(
+      isPurchaseOrderOverdue(
+        { status: terminal, expected_date: "2020-01-01", created_at: new Date(nowMs - 48 * 3600 * 1000).toISOString() },
+        nowMs
+      ),
+      false
+    );
+  }
+});
+
+test("extractGcashReferenceFromText extracts spaced and labeled references cleanly", () => {
+  assert.equal(
+    extractGcashReferenceFromText("GCash Express Send\nRef. No. 0012 345 678901\nAmount P150.00"),
+    "0012345678901"
+  );
+  assert.equal(extractGcashReferenceFromText("Transaction 0098 765 432100 confirmed"), "0098765432100");
+  assert.equal(extractGcashReferenceFromText("No numeric identifier present"), null);
+  assert.equal(extractGcashReferenceFromText(""), null);
+});
+
+test("normalizePosSettings strict promo checks and ewallet defaults", () => {
+  const defaults = ops.normalizePosSettings({});
+  assert.equal(defaults.statutory_unlocked, false);
+  assert.ok(defaults.ewallet_accounts && typeof defaults.ewallet_accounts.GCASH === "object");
+
+  assert.throws(
+    () =>
+      ops.normalizePosSettings(
+        { promo_codes: [{ code: "X", type: "PERCENT", value: 10 }] },
+        { strict: true }
+      ),
+    { status: 400 }
+  );
 });

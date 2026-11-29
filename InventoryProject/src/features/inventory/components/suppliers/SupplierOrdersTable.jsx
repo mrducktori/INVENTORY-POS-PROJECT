@@ -1,6 +1,6 @@
 import React from 'react';
 import { formatDisplayDate } from '../../../../utils/dateUtils';
-import { isPOOverdue, getPODaysOverdue } from '../../hooks/useSupplierPortal';
+import { isPOOverdue, getPODaysOverdue, poHasAllValidExpiries } from '../../hooks/useSupplierPortal';
 import SupplierOrderDetailsRow from './SupplierOrderDetailsRow';
 import Pagination from '../../../../components/shared/Pagination';
 
@@ -40,7 +40,8 @@ const SupplierOrdersTable = ({
   setOrderItemsPerPage,
   orderTotalPages,
   onStatusChange,
-  onOpenReviewModal
+  onOpenReviewModal,
+  onSaveItemExpiries
 }) => {
   return (
     <div className="bg-white border border-gray-200 shadow-sm rounded-xl overflow-hidden w-full">
@@ -155,6 +156,7 @@ const SupplierOrdersTable = ({
               {paginatedOrders.map(po => {
                 const isOverdue = isPOOverdue(po);
                 const daysOverdue = getPODaysOverdue(po);
+                const expiriesReady = poHasAllValidExpiries(po);
                 const itemNames = (po.purchase_order_items || [])
                   .map(i => i.ingredients?.name)
                   .filter(Boolean);
@@ -264,27 +266,44 @@ const SupplierOrdersTable = ({
                               Edit Proposals
                             </button>
                             <button
+                              disabled={!expiriesReady}
+                              title={!expiriesReady ? 'Encode batch expiration dates in order details first' : undefined}
                               onClick={() => onStatusChange(po.id, 'To Be Delivered')}
-                              className="px-3.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer"
+                              className="px-3.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                             >
                               Deliver Ready Items
                             </button>
                           </div>
                         )}
                         {po.status === 'Accepted' && (
-                          <button
-                            onClick={() => onStatusChange(po.id, 'To Be Delivered')}
-                            className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer"
-                          >
-                            Mark To Be Delivered
-                          </button>
+                          <div className="flex justify-end items-center gap-2">
+                            {!expiriesReady && expandedId !== po.id && (
+                              <button
+                                type="button"
+                                onClick={() => toggleExpand(po.id)}
+                                className="px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded text-[11px] font-bold cursor-pointer"
+                              >
+                                Set Expiry Dates
+                              </button>
+                            )}
+                            <button
+                              disabled={!expiriesReady}
+                              title={!expiriesReady ? 'Encode batch expiration dates in order details before marking for delivery' : undefined}
+                              onClick={() => onStatusChange(po.id, 'To Be Delivered')}
+                              className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                            >
+                              Mark To Be Delivered
+                            </button>
+                          </div>
                         )}
                         {po.status === 'To Be Delivered' && (
-                          <div className="flex justify-end gap-2">
+                          <div className="flex justify-end items-center gap-2">
                             {!isOverdue && (
                               <button
+                                disabled={!expiriesReady}
+                                title={!expiriesReady ? 'Encode batch expiration dates in order details before marking Delivering' : undefined}
                                 onClick={() => onStatusChange(po.id, 'Delivering')}
-                                className="px-3 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 rounded text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer"
+                                className="px-3 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 rounded text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                               >
                                 Mark Delivering
                               </button>
@@ -313,7 +332,11 @@ const SupplierOrdersTable = ({
                       </td>
                     </tr>
                     {expandedId === po.id && (
-                      <SupplierOrderDetailsRow po={po} onOpenReviewModal={onOpenReviewModal} />
+                      <SupplierOrderDetailsRow
+                        po={po}
+                        onOpenReviewModal={onOpenReviewModal}
+                        onSaveItemExpiries={onSaveItemExpiries}
+                      />
                     )}
                   </React.Fragment>
                 );

@@ -298,6 +298,10 @@ export const updateSupplierOrderStatus = async (req, res) => {
       }
     }
 
+    if (matchedStatus === 'To Be Delivered' || matchedStatus === 'Delivering') {
+      await purchasingService.validatePoExpiryDatesBeforeDelivery(id);
+    }
+
     const data = await purchasingService.updatePurchaseOrderStatus(id, matchedStatus, [], expected_date, declineReason);
 
     await logAudit(matchedStatus.toLowerCase() === 'declined' ? 'SUPPLIER_PO_DECLINED' : 'SUPPLIER_PO_STATUS_UPDATED', req.user.id, {
@@ -345,6 +349,39 @@ export const submitSupplierItemResponses = async (req, res) => {
 
     const data = await purchasingService.submitSupplierItemResponses(id, items, req.user.id);
     res.json(data);
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+};
+
+export const saveSupplierItemExpiries = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { items } = req.body;
+
+    const { supabase } = await import("../config/supabaseClient.js");
+    const { data: userData } = await supabase
+      .from('users')
+      .select('supplier_id')
+      .eq('id', req.user.id)
+      .single();
+
+    if (!userData?.supplier_id) {
+      return res.status(403).json({ error: 'Your account is not linked to a supplier.' });
+    }
+
+    const { data: po } = await supabase
+      .from('purchase_orders')
+      .select('id, supplier_id')
+      .eq('id', id)
+      .single();
+
+    if (!po || po.supplier_id !== userData.supplier_id) {
+      return res.status(403).json({ error: 'You can only update your own purchase orders.' });
+    }
+
+    const result = await purchasingService.saveSupplierItemExpiries(id, items, req.user.id);
+    res.json(result);
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message });
   }

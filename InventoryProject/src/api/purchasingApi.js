@@ -110,6 +110,13 @@ export async function submitSupplierItemResponses(id, items) {
   });
 }
 
+export async function saveSupplierItemExpiries(id, items) {
+  return apiCall(`/purchasing/my-orders/${id}/item-expiries`, {
+    method: "PUT",
+    body: JSON.stringify({ items })
+  });
+}
+
 export async function respondToSupplierProposal(id, itemId, decision, splitIntoBackorder = true) {
   return apiCall(`/purchasing/${id}/proposals/respond`, {
     method: "PUT",

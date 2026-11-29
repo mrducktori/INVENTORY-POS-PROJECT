@@ -2,7 +2,7 @@ import React, { useState, useRef } from 'react';
 import { CATEGORIES } from '../../../../utils/constants';
 import SearchableIngredientSelect from '../../../../components/shared/SearchableIngredientSelect';
 import ProductOptionsEditor, { SizeOfferToggles } from './ProductOptionsEditor';
-import { getEffectiveSizes, isBaseSize } from '../../hooks/sizeUtils';
+import { getEffectiveSizes, isBaseSize, isStandaloneNoSize } from '../../hooks/sizeUtils';
 import ConfirmModal from '../../../../components/shared/ConfirmModal';
 import { useEscapeGuard } from '../../../../components/shared/useEscapeGuard';
 import UnsavedNotice from '../../../../components/shared/UnsavedNotice';
@@ -79,7 +79,9 @@ const ModifyProductModal = ({
   // Selected tab: '' = Base. Falls back to Base if the size was removed/renamed.
   const effSizes = getEffectiveSizes(editSizes, categorySettings, editCategory);
   // The base size IS the Base tab, so it gets no tab of its own.
-  const tabSizes = effSizes.filter((s, i) => !editHiddenSizes.includes(s.name) && !isBaseSize(effSizes, i));
+  const tabSizes = isStandaloneNoSize(editHiddenSizes)
+    ? []
+    : effSizes.filter((s, i) => !editHiddenSizes.includes(s.name) && !isBaseSize(effSizes, i));
   const activeSize = tabSizes.find((s) => s.name === sizeTab) || null;
   const matName = (id) => allIngredients.find((i) => i.id === id)?.name;
   const activeMult = Number(activeSize?.recipe_multiplier) > 0 ? Number(activeSize.recipe_multiplier) : 1;
@@ -172,7 +174,7 @@ const ModifyProductModal = ({
               </div>
               <div className="flex flex-col gap-1.5 flex-1">
                 <label className="text md:text-sm font-bold text-gray-700 uppercase tracking-wider">Category</label>
-                <select className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg text-sm md:text-base font-semibold focus:outline-none focus:bg-white focus:border-gray-900 focus:ring-1 focus:ring-gray-900 transition-colors cursor-pointer" value={editCategory} onChange={e => { setEditCategory(e.target.value); setEditHiddenSizes([]); }} required>
+                <select className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg text-sm md:text-base font-semibold focus:outline-none focus:bg-white focus:border-gray-900 focus:ring-1 focus:ring-gray-900 transition-colors cursor-pointer" value={editCategory} onChange={e => { setEditCategory(e.target.value); setEditSizes([]); setEditHiddenSizes([]); }} required>
                   <option value="">Select Category</option>
                   {categoryOptions.map(cat => (
                     <option key={cat} value={cat}>{cat}</option>

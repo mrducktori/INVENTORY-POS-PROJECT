@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import SearchableIngredientSelect from '../../../../components/shared/SearchableIngredientSelect';
-import { isBaseSize } from '../../hooks/sizeUtils';
+import { isBaseSize, NO_SIZE_SENTINEL, isStandaloneNoSize } from '../../hooks/sizeUtils';
 
 const RemoveIcon = () => (
   <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
@@ -9,35 +9,76 @@ const RemoveIcon = () => (
 );
 
 const SizeOfferToggles = ({ sizes = [], hiddenSizes = [], onChange, categoryName }) => {
-  const visibleCount = sizes.filter((s) => !hiddenSizes.includes(s.name)).length;
+  const standalone = isStandaloneNoSize(hiddenSizes);
+  const cleanHidden = (Array.isArray(hiddenSizes) ? hiddenSizes : []).filter(
+    (n) => String(n || '').trim().toLowerCase() !== NO_SIZE_SENTINEL.toLowerCase()
+  );
+
+  const handleToggleSize = (sizeName) => {
+    if (standalone) {
+      // Switching out of standalone mode: enable only the clicked size (single-size item).
+      const nextHidden = sizes.map((s) => s.name).filter((n) => n !== sizeName);
+      onChange(nextHidden);
+      return;
+    }
+    const isCurrentlyOn = !cleanHidden.includes(sizeName);
+    const nextHidden = isCurrentlyOn
+      ? [...cleanHidden, sizeName]
+      : cleanHidden.filter((n) => n !== sizeName);
+    const remainingVisible = sizes.filter((s) => !nextHidden.includes(s.name)).length;
+    if (remainingVisible === 0) {
+      onChange([NO_SIZE_SENTINEL, ...sizes.map((s) => s.name)]);
+    } else {
+      onChange(nextHidden);
+    }
+  };
+
+  const handleSetStandalone = () => {
+    if (standalone) {
+      onChange([]);
+    } else {
+      onChange([NO_SIZE_SENTINEL, ...sizes.map((s) => s.name)]);
+    }
+  };
+
   return (
     <div className="bg-white border border-gray-200 rounded-xl p-4 flex flex-col gap-2">
       <h4 className="m-0 text-sm font-extrabold text-gray-900 uppercase tracking-wider">Offered in</h4>
       {sizes.length > 0 ? (
         <div className="flex flex-wrap gap-1.5">
           {sizes.map((sz, idx) => {
-            const on = !hiddenSizes.includes(sz.name);
-            const isLast = on && visibleCount <= 1;
+            const on = !standalone && !cleanHidden.includes(sz.name);
             return (
               <button
                 key={`${sz.name}-${idx}`}
                 type="button"
-                disabled={isLast}
-                title={isLast ? 'At least one size must stay on' : undefined}
-                onClick={() => onChange(on ? [...hiddenSizes, sz.name] : hiddenSizes.filter((n) => n !== sz.name))}
-                className={`px-3 py-1.5 rounded-full text-xs font-bold border transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-70 ${on ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-400 border-gray-300 line-through hover:bg-gray-100'}`}
+                onClick={() => handleToggleSize(sz.name)}
+                className={`px-3 py-1.5 rounded-full text-xs font-bold border transition-colors cursor-pointer ${on ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-400 border-gray-300 line-through hover:bg-gray-100'}`}
               >
                 {sz.name}
                 {isBaseSize(sizes, idx) && <span className="ml-1.5 text-[10px] uppercase opacity-80">Base</span>}
               </button>
             );
           })}
+          <button
+            type="button"
+            onClick={handleSetStandalone}
+            className={`px-3 py-1.5 rounded-full text-xs font-bold border transition-colors cursor-pointer ${
+              standalone
+                ? 'bg-gray-900 text-white border-gray-900'
+                : 'bg-gray-50 text-gray-600 border-gray-300 hover:bg-gray-100'
+            }`}
+          >
+            No Cup Size (Standalone)
+          </button>
         </div>
       ) : (
-        <p className="text-xs text-gray-500 italic m-0">No sizes in this category.</p>
+        <p className="text-xs text-gray-500 italic m-0">Standalone item (no cup sizes in this category).</p>
       )}
       <p className="text-[11px] text-gray-500 m-0">
-        Sizes come from the {categoryName || 'selected'} category. Edit them in Manage Categories.
+        {standalone
+          ? 'Configured as a standalone item without cup sizes (e.g., single shot or individual add-on).'
+          : `Select one or more sizes from ${categoryName || 'selected'} category, or choose Standalone.`}
       </p>
     </div>
   );

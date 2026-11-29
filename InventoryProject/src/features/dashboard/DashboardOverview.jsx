@@ -1,6 +1,7 @@
 import React from 'react';
 
 import { getCurrentUser } from '../../api/authApi';
+import { canAccess } from '../../utils/permissions';
 import useDashboardStats from './hooks/useDashboardStats';
 
 import RevenueSnapshot from './components/RevenueSnapshot';
@@ -79,7 +80,7 @@ const DashboardOverview = ({ onNavigate }) => {
             user={user}
           />
 
-          {user?.role === 'Staff' && (
+          {user?.role === 'Staff' && canAccess(user, 'POS') && (
             <button
               onClick={() => onNavigate('POS')}
               className="px-5 py-2.5 bg-zinc-900 hover:bg-black text-white text-sm font-bold rounded-xl shadow-sm hover:shadow transition-all cursor-pointer"

@@ -1,6 +1,11 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { createPaymentIntent, getPosSettings } from '../../../api/posApi';
+import {
+  createPaymentIntent,
+  getPosSettings,
+  scanGcashReceiptFile,
+  uploadPosProofImage
+} from '../../../api/posApi';
 import { round2 } from '../../../utils/money';
 import { useFocusTrap } from '../../../components/shared/useFocusTrap';
 
@@ -21,13 +26,10 @@ const DEFAULT_PROMOS = [
 const PAYMENT_METHODS = [
   { id: 'CASH', label: 'Cash' },
   { id: 'GCASH', label: 'GCash' },
-  { id: 'MAYA', label: 'Maya' },
-  { id: 'CARD', label: 'Card' },
-  { id: 'QRPH', label: 'QRPH' },
   { id: 'SPLIT', label: 'Split' }
 ];
 
-const LEG_METHODS = ['CASH', 'GCASH', 'MAYA', 'CARD', 'QRPH'];
+const LEG_METHODS = ['CASH', 'GCASH'];
 
 const generateIdempotencyKey = () => {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -118,10 +120,17 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
   const attemptRef = useRef(null);
   const [customerName, setCustomerName] = useState('');
   const [discountIdNumber, setDiscountIdNumber] = useState('');
+  const [discountIdPhotoUrl, setDiscountIdPhotoUrl] = useState('');
+  const [uploadingIdPhoto, setUploadingIdPhoto] = useState(false);
+  const [idPhotoNotice, setIdPhotoNotice] = useState('');
   const [promoCode, setPromoCode] = useState('');
 
   const [amountReceived, setAmountReceived] = useState('');
   const [reference, setReference] = useState('');
+  const [ocrScanning, setOcrScanning] = useState(false);
+  const [ocrFeedback, setOcrFeedback] = useState(null);
+  const [legOcrScanningIdx, setLegOcrScanningIdx] = useState(null);
+  const [legOcrFeedback, setLegOcrFeedback] = useState({});
   const [qrIntent, setQrIntent] = useState(null);
   const [generatingQr, setGeneratingQr] = useState(false);
 
@@ -141,8 +150,9 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
   });
 
   const subtotal = round2(parseFloat(order?.total) || 0);
-  const isQrProvider = method === 'GCASH' || method === 'MAYA' || method === 'QRPH';
-  const activeWalletConfig = isQrProvider ? effectiveSettings?.ewallet_accounts?.[method] || null : null;
+  const isQrProvider = method === 'GCASH';
+  const gcashWalletConfig = effectiveSettings?.ewallet_accounts?.GCASH || null;
+  const activeWalletConfig = isQrProvider ? gcashWalletConfig : null;
   const selectedDiscountOption = useMemo(
     () => discountOptions.find((d) => d.id === discountType) || discountOptions[0],
     [discountOptions, discountType]
@@ -280,7 +290,7 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
 
   const handleAddSplitLeg = () => {
     if (splitLegs.length >= 4) return;
-    setSplitLegs((prev) => [...prev, { method: 'CARD', amount: '', reference_number: '' }]);
+    setSplitLegs((prev) => [...prev, { method: 'GCASH', amount: '', reference_number: '' }]);
   };
 
   const handleRemoveSplitLeg = (index) => {
@@ -292,6 +302,83 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
     setSplitLegs((prev) =>
       prev.map((leg, i) => (i === index ? { ...leg, [field]: val } : leg))
     );
+  };
+
+  const handleFillRemainingLeg = (index) => {
+    const otherSum = splitLegs.reduce(
+      (sum, leg, i) => (i === index ? sum : sum + (parseFloat(leg.amount) || 0)),
+      0
+    );
+    const needed = Math.max(0, round2(finalTotal - otherSum));
+    if (needed > 0) {
+      handleSplitLegChange(index, 'amount', needed.toFixed(2));
+    }
+  };
+
+  const handleUploadIdPhoto = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setError('');
+    setIdPhotoNotice('');
+    try {
+      setUploadingIdPhoto(true);
+      const res = await uploadPosProofImage(file);
+      if (!res?.publicUrl) throw new Error('Upload succeeded without a file URL.');
+      setDiscountIdPhotoUrl(res.publicUrl);
+      setIdPhotoNotice('ID photo uploaded.');
+    } catch (err) {
+      setError(err.message || 'Failed to upload ID photo.');
+    } finally {
+      setUploadingIdPhoto(false);
+    }
+  };
+
+  const handleGcashOcrUpload = async (e, legIndex = null) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setError('');
+    if (legIndex === null) {
+      setOcrScanning(true);
+      setOcrFeedback(null);
+    } else {
+      setLegOcrScanningIdx(legIndex);
+      setLegOcrFeedback((prev) => ({ ...prev, [legIndex]: null }));
+    }
+
+    try {
+      const res = await scanGcashReceiptFile(file);
+      if (res?.reference_number) {
+        if (legIndex === null) {
+          setReference(res.reference_number);
+          setOcrFeedback({
+            ok: true,
+            text: `Detected Ref #${res.reference_number}${res.amount ? ` (₱${res.amount})` : ''}`
+          });
+        } else {
+          handleSplitLegChange(legIndex, 'reference_number', res.reference_number);
+          setLegOcrFeedback((prev) => ({
+            ...prev,
+            [legIndex]: {
+              ok: true,
+              text: `Detected Ref #${res.reference_number}`
+            }
+          }));
+        }
+      } else {
+        const msg = res?.warnings?.[0] || 'Could not detect reference number. Please type it manually.';
+        if (legIndex === null) setOcrFeedback({ ok: false, text: msg });
+        else setLegOcrFeedback((prev) => ({ ...prev, [legIndex]: { ok: false, text: msg } }));
+      }
+    } catch (err) {
+      const msg = err.message || 'Receipt OCR scan failed.';
+      if (legIndex === null) setOcrFeedback({ ok: false, text: msg });
+      else setLegOcrFeedback((prev) => ({ ...prev, [legIndex]: { ok: false, text: msg } }));
+    } finally {
+      if (legIndex === null) setOcrScanning(false);
+      else setLegOcrScanningIdx(null);
+    }
   };
 
   const handleSubmit = async (e) => {
@@ -316,6 +403,10 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
       }
       if (discountIdNumber.trim().length < 3) {
         setError(`${selectedDiscountOption.label} ID number (at least 3 characters) is required.`);
+        return;
+      }
+      if (!discountIdPhotoUrl) {
+        setError(`Please upload a photo of the customer's ${selectedDiscountOption.label} ID.`);
         return;
       }
     }
@@ -383,7 +474,7 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
 
     // A retry of the same payload reuses the key; any change to discount/payment gets a fresh one.
     const attemptSig = JSON.stringify([
-      discountType, promoCode, customMode, customValue, discountIdNumber,
+      discountType, promoCode, customMode, customValue, discountIdNumber, discountIdPhotoUrl,
       method, payloadAmountReceived, payloadReference, payloadPayments
     ]);
     if (!attemptRef.current) attemptRef.current = { sig: attemptSig, key: idempotencyKey };
@@ -404,6 +495,7 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
         finalTotal,
         customerName: customerName.trim(),
         discountIdNumber: discountIdNumber.trim(),
+        discountIdPhotoUrl: selectedDiscountOption?.requires_id ? discountIdPhotoUrl : '',
         promoCode: discountType === 'PROMO_CODE' ? promoCode.trim().toUpperCase() : '',
         customDiscountMode: discountType === 'CUSTOM' ? customMode : null,
         customDiscountValue: discountType === 'CUSTOM' ? parseFloat(customValue) || 0 : null,
@@ -508,32 +600,81 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
               </div>
 
               {selectedDiscountOption?.requires_id && (
-                <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-zinc-50 p-3 rounded-xl border border-zinc-200">
-                  <div className="flex flex-col gap-1">
-                    <label className="text-[11px] font-bold text-zinc-700 uppercase">Customer Name *</label>
-                    <input
-                      type="text"
-                      maxLength={100}
-                      required
-                      placeholder="Full name on ID"
-                      value={customerName}
-                      onChange={(e) => setCustomerName(e.target.value)}
-                      className="px-3 py-1.5 text-xs font-semibold bg-white border border-zinc-300 rounded-lg focus:outline-none focus:border-zinc-900"
-                    />
+                <div className="mt-2.5 bg-zinc-50 p-3 rounded-xl border border-zinc-200 space-y-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="flex flex-col gap-1">
+                      <label className="text-[11px] font-bold text-zinc-700 uppercase">Full Name *</label>
+                      <input
+                        type="text"
+                        maxLength={100}
+                        required
+                        placeholder="Full name on ID"
+                        value={customerName}
+                        onChange={(e) => setCustomerName(e.target.value)}
+                        className="px-3 py-1.5 text-xs font-semibold bg-white border border-zinc-300 rounded-lg focus:outline-none focus:border-zinc-900"
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <label className="text-[11px] font-bold text-zinc-700 uppercase">
+                        {selectedDiscountOption.label} ID # *
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={40}
+                        required
+                        placeholder="ID Number"
+                        value={discountIdNumber}
+                        onChange={(e) => setDiscountIdNumber(e.target.value)}
+                        className="px-3 py-1.5 text-xs font-semibold bg-white border border-zinc-300 rounded-lg focus:outline-none focus:border-zinc-900"
+                      />
+                    </div>
                   </div>
-                  <div className="flex flex-col gap-1">
+                  <div className="flex flex-col gap-1.5 pt-1 border-t border-zinc-200/80">
                     <label className="text-[11px] font-bold text-zinc-700 uppercase">
-                      {selectedDiscountOption.label} ID # *
+                      {selectedDiscountOption.label} ID Photo *
                     </label>
-                    <input
-                      type="text"
-                      maxLength={40}
-                      required
-                      placeholder="ID Number"
-                      value={discountIdNumber}
-                      onChange={(e) => setDiscountIdNumber(e.target.value)}
-                      className="px-3 py-1.5 text-xs font-semibold bg-white border border-zinc-300 rounded-lg focus:outline-none focus:border-zinc-900"
-                    />
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <label className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-zinc-300 hover:bg-zinc-100 text-zinc-800 rounded-lg text-xs font-bold cursor-pointer">
+                        <span>{uploadingIdPhoto ? 'Uploading...' : discountIdPhotoUrl ? 'Replace ID Photo' : 'Upload ID Photo'}</span>
+                        <input
+                          type="file"
+                          accept=".png,.jpg,.jpeg,.webp"
+                          disabled={uploadingIdPhoto || submitting}
+                          onChange={handleUploadIdPhoto}
+                          className="hidden"
+                        />
+                      </label>
+                      {discountIdPhotoUrl && (
+                        <>
+                          <a
+                            href={discountIdPhotoUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 hover:underline"
+                          >
+                            <img
+                              src={discountIdPhotoUrl}
+                              alt={`${selectedDiscountOption.label} ID preview`}
+                              className="w-8 h-8 rounded border border-zinc-300 object-cover bg-white"
+                            />
+                            <span>Photo Attached</span>
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDiscountIdPhotoUrl('');
+                              setIdPhotoNotice('');
+                            }}
+                            className="px-2 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-50 rounded border border-rose-200 bg-white cursor-pointer"
+                          >
+                            Remove
+                          </button>
+                        </>
+                      )}
+                      {idPhotoNotice && !discountIdPhotoUrl && (
+                        <span className="text-[11px] text-zinc-500">{idPhotoNotice}</span>
+                      )}
+                    </div>
                   </div>
                 </div>
               )}
@@ -637,7 +778,7 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
               <label className="block text-xs font-semibold text-gray-700 mb-2">
                 Payment Method
               </label>
-              <div className="grid grid-cols-3 sm:grid-cols-6 bg-gray-100 rounded-xl p-1 gap-1">
+              <div className="grid grid-cols-3 bg-gray-100 rounded-xl p-1 gap-1">
                 {PAYMENT_METHODS.map((pm) => (
                   <button
                     key={pm.id}
@@ -803,7 +944,30 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
                 </div>
 
                 <div className="flex flex-col gap-1.5">
-                  <label className="text-xs font-semibold text-gray-700">{method} Reference Number *</label>
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <label className="text-xs font-semibold text-gray-700">{method} Reference Number *</label>
+                    <label className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-zinc-900 hover:bg-black text-white rounded-lg text-[11px] font-bold cursor-pointer">
+                      <span>{ocrScanning ? 'Scanning Receipt...' : 'Scan Receipt (OCR)'}</span>
+                      <input
+                        type="file"
+                        accept=".png,.jpg,.jpeg,.webp"
+                        disabled={ocrScanning || submitting}
+                        onChange={(e) => handleGcashOcrUpload(e, null)}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                  {ocrFeedback && (
+                    <div
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border ${
+                        ocrFeedback.ok
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                          : 'bg-amber-50 border-amber-200 text-amber-800'
+                      }`}
+                    >
+                      {ocrFeedback.text}
+                    </div>
+                  )}
                   <input
                     type="text"
                     minLength={4}
@@ -820,84 +984,117 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
               </div>
             )}
 
-            {method === 'CARD' && (
-              <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-semibold text-gray-700">Card Approval / Reference Code *</label>
-                <input
-                  type="text"
-                  minLength={4}
-                  maxLength={60}
-                  autoFocus
-                  placeholder="Enter terminal approval code"
-                  value={reference}
-                  onChange={(e) => setReference(e.target.value)}
-                  required
-                  disabled={submitting}
-                  className="w-full px-4 py-2.5 text-sm font-medium border border-gray-300 rounded-xl focus:outline-none focus:border-gray-900 transition-all disabled:bg-gray-100"
-                />
-              </div>
-            )}
-
             {method === 'SPLIT' && (
               <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-gray-700 uppercase tracking-wider">
-                    Split Payment Legs ({splitLegs.length}/4)
-                  </label>
-                  {splitLegs.length < 4 && (
-                    <button
-                      type="button"
-                      onClick={handleAddSplitLeg}
-                      className="px-2.5 py-1 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 rounded-lg text-xs font-bold cursor-pointer border border-zinc-200"
-                    >
-                      + Add Leg
-                    </button>
-                  )}
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <label className="text-xs font-bold text-gray-700 uppercase tracking-wider">
+                      Split Payment Legs ({splitLegs.length}/4)
+                    </label>
+                    <p className="m-0 text-[11px] text-zinc-500">
+                      Recorded on a single bill in the Receipt Journal (Cash first or GCash first).
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {gcashWalletConfig?.qr_image_url && splitLegs.some((l) => l.method === 'GCASH') && (
+                      <button
+                        type="button"
+                        onClick={() => setQrPreviewOpen(true)}
+                        className="px-2.5 py-1 bg-white hover:bg-zinc-100 text-zinc-800 rounded-lg text-xs font-bold cursor-pointer border border-zinc-300"
+                      >
+                        GCash QR
+                      </button>
+                    )}
+                    {splitLegs.length < 4 && (
+                      <button
+                        type="button"
+                        onClick={handleAddSplitLeg}
+                        className="px-2.5 py-1 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 rounded-lg text-xs font-bold cursor-pointer border border-zinc-200"
+                      >
+                        + Add Leg
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <div className="space-y-2">
                   {splitLegs.map((leg, idx) => (
-                    <div key={idx} className="p-3 bg-zinc-50 border border-zinc-200 rounded-xl flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
-                      <select
-                        value={leg.method}
-                        onChange={(e) => handleSplitLegChange(idx, 'method', e.target.value)}
-                        className="px-2.5 py-1.5 bg-white border border-zinc-300 rounded-lg text-xs font-bold cursor-pointer"
-                      >
-                        {LEG_METHODS.map((m) => (
-                          <option key={m} value={m}>{m}</option>
-                        ))}
-                      </select>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0.01"
-                        max="1000000"
-                        placeholder="Amount"
-                        value={leg.amount}
-                        onChange={(e) => handleSplitLegChange(idx, 'amount', e.target.value)}
-                        className="w-full sm:w-28 px-2.5 py-1.5 bg-white border border-zinc-300 rounded-lg text-xs font-bold font-mono"
-                        required
-                      />
-                      {leg.method !== 'CASH' && (
+                    <div key={idx} className="p-3 bg-zinc-50 border border-zinc-200 rounded-xl space-y-2">
+                      <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
+                        <select
+                          value={leg.method}
+                          onChange={(e) => handleSplitLegChange(idx, 'method', e.target.value)}
+                          className="px-2.5 py-1.5 bg-white border border-zinc-300 rounded-lg text-xs font-bold cursor-pointer"
+                        >
+                          {LEG_METHODS.map((m) => (
+                            <option key={m} value={m}>{m === 'GCASH' ? 'GCash' : 'Cash'}</option>
+                          ))}
+                        </select>
                         <input
-                          type="text"
-                          minLength={4}
-                          maxLength={60}
-                          placeholder="Ref # (4-60 chars)"
-                          value={leg.reference_number}
-                          onChange={(e) => handleSplitLegChange(idx, 'reference_number', e.target.value)}
-                          className="flex-1 px-2.5 py-1.5 bg-white border border-zinc-300 rounded-lg text-xs font-medium"
+                          type="number"
+                          step="0.01"
+                          min="0.01"
+                          max="1000000"
+                          placeholder="Amount"
+                          value={leg.amount}
+                          onChange={(e) => handleSplitLegChange(idx, 'amount', e.target.value)}
+                          className="w-full sm:w-28 px-2.5 py-1.5 bg-white border border-zinc-300 rounded-lg text-xs font-bold font-mono"
                           required
                         />
-                      )}
-                      {splitLegs.length > 2 && (
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveSplitLeg(idx)}
-                          className="px-2 py-1 text-xs font-bold text-rose-600 hover:bg-rose-50 rounded cursor-pointer bg-transparent border-none"
+                        {splitSummary.remaining > 0.01 && (
+                          <button
+                            type="button"
+                            onClick={() => handleFillRemainingLeg(idx)}
+                            className="px-2 py-1 text-[11px] font-bold bg-white hover:bg-zinc-100 text-zinc-700 border border-zinc-300 rounded-lg cursor-pointer shrink-0"
+                            title="Fill remaining balance into this leg"
+                          >
+                            Fill Rem.
+                          </button>
+                        )}
+                        {leg.method !== 'CASH' && (
+                          <input
+                            type="text"
+                            minLength={4}
+                            maxLength={60}
+                            placeholder="Ref # (4-60 chars)"
+                            value={leg.reference_number}
+                            onChange={(e) => handleSplitLegChange(idx, 'reference_number', e.target.value)}
+                            className="flex-1 px-2.5 py-1.5 bg-white border border-zinc-300 rounded-lg text-xs font-medium"
+                            required
+                          />
+                        )}
+                        {leg.method === 'GCASH' && (
+                          <label className="px-2.5 py-1.5 bg-zinc-900 hover:bg-black text-white rounded-lg text-[11px] font-bold cursor-pointer text-center shrink-0">
+                            <span>{legOcrScanningIdx === idx ? 'Scanning...' : 'Scan OCR'}</span>
+                            <input
+                              type="file"
+                              accept=".png,.jpg,.jpeg,.webp"
+                              disabled={legOcrScanningIdx === idx || submitting}
+                              onChange={(e) => handleGcashOcrUpload(e, idx)}
+                              className="hidden"
+                            />
+                          </label>
+                        )}
+                        {splitLegs.length > 2 && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveSplitLeg(idx)}
+                            className="px-2 py-1 text-xs font-bold text-rose-600 hover:bg-rose-50 rounded cursor-pointer bg-transparent border-none"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                      {legOcrFeedback[idx] && (
+                        <div
+                          className={`text-[11px] font-semibold px-2 py-1 rounded border ${
+                            legOcrFeedback[idx].ok
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                              : 'bg-amber-50 border-amber-200 text-amber-800'
+                          }`}
                         >
-                          Remove
-                        </button>
+                          {legOcrFeedback[idx].text}
+                        </div>
                       )}
                     </div>
                   ))}
@@ -943,22 +1140,22 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
         </form>
       </div>
     </div>
-    {qrPreviewOpen && activeWalletConfig?.qr_image_url && (
+    {qrPreviewOpen && gcashWalletConfig?.qr_image_url && (
       <div
         className="fixed inset-0 z-[99995] bg-black/80 flex flex-col items-center justify-center p-4 gap-4"
         onClick={() => setQrPreviewOpen(false)}
         role="dialog"
         aria-modal="true"
-        aria-label={`${method} QR code, enlarged`}
+        aria-label="GCash QR code, enlarged"
       >
         <img
-          src={activeWalletConfig.qr_image_url}
-          alt={`${method} Store QR`}
+          src={gcashWalletConfig.qr_image_url}
+          alt="GCash Store QR"
           className="max-h-[75vh] max-w-full w-auto bg-white rounded-2xl p-3 object-contain"
         />
         <div className="text-white text-center">
-          {activeWalletConfig.account_name && <div className="text-sm font-bold">{activeWalletConfig.account_name}</div>}
-          {activeWalletConfig.account_number && <div className="text-sm font-mono">{activeWalletConfig.account_number}</div>}
+          {gcashWalletConfig.account_name && <div className="text-sm font-bold">{gcashWalletConfig.account_name}</div>}
+          {gcashWalletConfig.account_number && <div className="text-sm font-mono">{gcashWalletConfig.account_number}</div>}
         </div>
         <button
           type="button"

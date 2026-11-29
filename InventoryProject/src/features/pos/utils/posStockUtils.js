@@ -337,20 +337,11 @@ export const getProductStockSummary = (
       if (!Number.isFinite(sizeRecipeRemaining)) sizeRecipeRemaining = baseRecipeRemainingOrderable;
     }
 
-    // Same packaging rules as getMaxQtyForConfiguredItem: no cup for dine-in-no-cup,
-    // lid always, straw for take-out/delivery.
+    // Same packaging rules as getMaxQtyForConfiguredItem: no cup for dine-in-no-cup.
+    // Lids/straws can be opted out ("No lid"/"No straw") in the options modal, so do not zero
+    // size availability purely when optional lids/straws run out.
     const normOrderType = String(orderType || "DINE_IN").toUpperCase();
     const skipCup = normOrderType === "DINE_IN" && Boolean(sz?.dine_in_no_cup);
-    const extraIds = [
-      sz?.lid_ingredient_id,
-      normOrderType === "TAKE_OUT" || normOrderType === "DELIVERY" ? sz?.straw_ingredient_id : null
-    ].filter(Boolean);
-    for (const id of extraIds) {
-      const raw = getUsableStock(ingredientsMap[id]);
-      const res = ingredientsMap[id] ? reserved?.reservedIngredients?.[id] || 0 : 0;
-      sizeRecipeTotal = Math.min(sizeRecipeTotal, Math.max(0, Math.floor(raw + STOCK_EPSILON)));
-      sizeRecipeRemaining = Math.min(sizeRecipeRemaining, Math.max(0, Math.floor(Math.max(0, raw - res) + STOCK_EPSILON)));
-    }
 
     const ingredientId = skipCup ? null : (sz?.ingredient_id || null);
     if (!ingredientId) {
@@ -520,7 +511,7 @@ export const getMaxQtyForConfiguredItem = ({
     perUnitMap[cupSizeObj.ingredient_id].perUnit += 1;
   }
 
-  if (cupSizeObj?.lid_ingredient_id) {
+  if (cupSizeObj?.lid_ingredient_id && !modifiers?.no_lid) {
     const lidIng = ingredientsMap[cupSizeObj.lid_ingredient_id];
     if (!lidIng) {
       return { stockMax: 0, maxQty: 0, limitingName: "Lid material" };
@@ -531,7 +522,7 @@ export const getMaxQtyForConfiguredItem = ({
     perUnitMap[cupSizeObj.lid_ingredient_id].perUnit += 1;
   }
 
-  if (normOrderType === "TAKE_OUT" || normOrderType === "DELIVERY") {
+  if ((normOrderType === "TAKE_OUT" || normOrderType === "DELIVERY") && !modifiers?.no_straw) {
     if (cupSizeObj?.straw_ingredient_id) {
       const strawIng = ingredientsMap[cupSizeObj.straw_ingredient_id];
       if (!strawIng) {
@@ -637,8 +628,8 @@ export const getMaxAddOnQty = ({
   if (!skipCup && cupSizeObj?.ingredient_id === targetIngId) {
     otherUsagePerUnit += 1;
   }
-  if (cupSizeObj?.lid_ingredient_id === targetIngId) otherUsagePerUnit += 1;
-  if ((normOrderType === "TAKE_OUT" || normOrderType === "DELIVERY") && cupSizeObj?.straw_ingredient_id === targetIngId) {
+  if (cupSizeObj?.lid_ingredient_id === targetIngId && !modifiers?.no_lid) otherUsagePerUnit += 1;
+  if ((normOrderType === "TAKE_OUT" || normOrderType === "DELIVERY") && !modifiers?.no_straw && cupSizeObj?.straw_ingredient_id === targetIngId) {
     otherUsagePerUnit += 1;
   }
 

@@ -2,6 +2,23 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Defense Revisions, Sequential PO Queue, POS OCR/Void & Security Hardening - 2026-11-30]
+- **Security & Feature Switches (`server/routes/auth.js`, `products.js`, `users.js`, `pos.js`, `purchasing.js`, `wastage.js`, `posOperationsService.js`, `docs/database/phase8_rls_lockdown.sql`, `Dashboard.jsx`, `Navbar.jsx`)**:
+  - Stripped `pin_hash` from `/login`, validated `image_url` protocols cleanly, locked statutory POS settings updates under store locks for Owners, hardened Manager PIN scoping and `Owner` promotion guards, fixed split-cash change accounting, and enabled RLS on `public.requests` and `public.employee_shifts`.
+  - Ordered `requireAuth` before `requireFeature("POS")` and scoped `PurchaseOrders` / `ReportWastage` feature switches so supplier management, supplier portal, and reports stay accessible.
+- **Product Duplicate Warning & Flexible Sizing (`server/routes/products.js`, `server/services/posService.js`, `docs/database/phase11_defense_revisions.sql`, `ManageProducts`, `ProductOptionsModal.jsx`, `usePOS.js`)**:
+  - Kept UUID `product_id` PK, dropped unique name/category active constraint (`phase11_defense_revisions.sql`), and added confirmation override (`force_create`/`force_update`) for identical or similar product names while preserving raw-material duplicate blocks.
+  - Added single-size support and a standalone `__NO_SIZE__` mode ("No Cup Size (Standalone)") across admin forms, POS options, and cart pricing without falling back to unintended cup sizes or default 100% sugar modifiers.
+- **Supplier Catalog Isolation, Pre-Delivery Expiry & 24h Backorder Grace (`server/services/purchasingService.js`, `SupplierFormModal.jsx`, `SupplierPortal`, `ReceivePOModal.jsx`)**:
+  - Isolated `SupplierFormModal` to show only products offered by that supplier with an explicit `+ Add to Catalog` picker.
+  - Shifted expiry date & batch encoding to the Supplier Portal (`PUT /my-orders/:id/item-expiries`), enforced valid future expiry dates before dispatching items (`To Be Delivered` / `Delivering`), updated café `ReceivePOModal.jsx` to verify supplier-encoded dates, and added a 24-hour creation grace period before late-day orders flag as overdue/backordered.
+- **Centralized Forecasting to Sequential PO Queue (`DemandForecasting`, `useDemandForecasting.js`, `PurchaseOrders.jsx`, `PurchaseOrderForm.jsx`, `Dashboard.jsx`)**:
+  - Removed separate PO forms and supplier selectors from AI Forecasting; clicking **Order** or **Queue POs** redirects into the main Purchase Orders module with items grouped into a sequential supplier-by-supplier queue.
+- **POS Payment Simplification, GCash OCR, Senior/PWD ID Photo & Manager-Auth Void (`server/services/ocrService.js`, `posOperationsService.js`, `posController.js`, `posApi.js`, `PaymentModal.jsx`, `PosSettingsModal.jsx`, `PosVoidRefundSection.jsx`, `SalesReceiptModal.jsx`)**:
+  - Simplified checkout to **Cash**, **GCash**, and single-receipt **Split** (Cash + GCash, Cash-first or GCash-first), removed Card/Maya/QRPH, and added `POST /api/pos/ocr-gcash` receipt scanning to auto-populate GCash reference numbers.
+  - Required Full Name, ID Number, and uploaded ID photo (`POST /api/pos/upload-proof`) for Senior/PWD discounts, surfacing the photo link on receipts.
+  - Restricted **Void Sales** strictly to completed paid sales via a **Manager Authorization Modal** (Owner/Admin username + password), automatically transferring voided ingredients to the Wastage Log.
+
 - **POS Promo & Discount Field Guide (`src/features/pos/components/PosSettingsModal.jsx`)**:
   - Added explicit field labels, `<InfoTip />` tooltips (`Requires ID`, `VAT-Exempt`, `Discount Value`, `Min. Subtotal (₱)`), and a toggleable **Field Guide** inside **Add Promo Code** explaining Percent (% Off), Fixed Amount (₱ Off), Buy 1 Take 1 (Cheapest Free), and Minimum Order Subtotal rules.
 

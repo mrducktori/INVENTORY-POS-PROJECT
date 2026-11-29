@@ -164,3 +164,76 @@ export async function useExtraSupply({ ingredient_id, quantity = 1, note }) {
     body: JSON.stringify({ ingredient_id, quantity, note })
   });
 }
+
+async function fileToBase64Payload(file, { maxDim = 1400, quality = 0.85 } = {}) {
+  if (!file) throw new Error("Please select an image file.");
+  const allowed = ["image/png", "image/jpeg", "image/jpg", "image/webp"];
+  if (!allowed.includes(file.type)) {
+    throw new Error("Only PNG, JPG, and WEBP images are supported.");
+  }
+
+  const rawDataUrl = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("Failed to read image file."));
+    reader.readAsDataURL(file);
+  });
+
+  // Resize oversized camera/screenshot uploads so base64 JSON stays well under limit
+  if (file.size > 900 * 1024 && typeof document !== "undefined") {
+    try {
+      const img = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error("Invalid image."));
+        el.src = rawDataUrl;
+      });
+      const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+      const width = Math.max(1, Math.round((img.width || 1) * scale));
+      const height = Math.max(1, Math.round((img.height || 1) * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0, width, height);
+      const outMime = file.type === "image/png" ? "image/png" : "image/jpeg";
+      const outUrl = canvas.toDataURL(outMime, quality);
+      return { dataUrl: outUrl, mimeType: outMime, fileName: file.name || "proof.jpg" };
+    } catch {
+      // Fallback to raw Data URL if canvas compression fails
+    }
+  }
+
+  return {
+    dataUrl: rawDataUrl,
+    mimeType: file.type === "image/jpg" ? "image/jpeg" : file.type,
+    fileName: file.name || "proof.png"
+  };
+}
+
+/** Run OCR on a GCash receipt screenshot to extract the reference number */
+export async function scanGcashReceipt({ image_base64, mime_type }) {
+  return apiCall("/pos/ocr-gcash", {
+    method: "POST",
+    body: JSON.stringify({ image_base64, mime_type })
+  });
+}
+
+/** Read & compress a File then run GCash receipt OCR */
+export async function scanGcashReceiptFile(file) {
+  const { dataUrl, mimeType } = await fileToBase64Payload(file, { maxDim: 1600, quality: 0.9 });
+  return scanGcashReceipt({ image_base64: dataUrl, mime_type: mimeType });
+}
+
+/** Upload Senior/PWD ID proof photo to pos-proofs bucket and return publicUrl */
+export async function uploadPosProofImage(file) {
+  const { dataUrl, mimeType, fileName } = await fileToBase64Payload(file, { maxDim: 1400, quality: 0.85 });
+  return apiCall("/pos/upload-proof", {
+    method: "POST",
+    body: JSON.stringify({
+      fileName,
+      mimeType,
+      base64Data: dataUrl
+    })
+  });
+}

@@ -170,6 +170,7 @@ router.post("/login", authLimiter, async (req, res) => {
 
     const {
       password_hash: _password_hash,
+      pin_hash: _pin_hash,
       current_session_id: _previousSession,
       ...userWithoutPassword
     } = data;

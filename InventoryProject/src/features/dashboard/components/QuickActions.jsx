@@ -30,6 +30,7 @@ const ALL_LINKS = [
 const QuickActions = ({ onNavigate, userRole }) => {
   const currentUser = getCurrentUser();
   const visibleLinks = ALL_LINKS.filter((link) => {
+    if (!canAccess(currentUser, link.value)) return false;
     // Staff already get "Open POS Register" as the header button.
     if (link.value === 'POS' && userRole === 'Staff') return false;
     // Staff / Custom accounts: show only shortcuts to pages they can open

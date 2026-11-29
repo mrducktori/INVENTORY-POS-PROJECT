@@ -41,11 +41,13 @@ const LEGACY_DRINK_CATEGORIES = ["COFFEE", "FRAPPE", "MILK TEA", "FRUIT DRINKS"]
 
 export const getProductOptionsAvailability = (product, categorySettings = {}) => {
   if (!product) return { hasSizes: false, hasAddOns: false };
+  const hiddenList = Array.isArray(product.hidden_sizes) ? product.hidden_sizes : [];
+  const isStandalone = hiddenList.some((h) => String(h || "").trim().toLowerCase() === "__no_size__");
   const catKey = (product.category || "").toUpperCase();
   const hasExplicitSettings = Boolean(categorySettings && categorySettings[catKey]);
   const isLegacyDrink = !hasExplicitSettings && LEGACY_DRINK_CATEGORIES.includes(catKey);
   return {
-    hasSizes: Boolean(product.sizes?.length > 0 || isLegacyDrink),
+    hasSizes: !isStandalone && Boolean(product.sizes?.length > 0 || isLegacyDrink),
     hasAddOns: Boolean(product.add_ons?.length > 0 || isLegacyDrink)
   };
 };
@@ -105,7 +107,13 @@ export const normalizeName = (name) => {
     .trim();
 };
 
-export const checkDuplicateOrSimilar = (newName, existingItems, excludeId = null, newCategory = null) => {
+export const checkDuplicateOrSimilar = (
+  newName,
+  existingItems,
+  excludeId = null,
+  newCategory = null,
+  { allowExactOverride = false } = {}
+) => {
   const normNew = normalizeName(newName);
   if (!normNew) return null;
 
@@ -113,7 +121,7 @@ export const checkDuplicateOrSimilar = (newName, existingItems, excludeId = null
   const items = Array.isArray(existingItems) ? existingItems : [];
   const newWords = normNew.split(' ').filter(Boolean);
 
-  // First pass: exact name AND same category -> hard duplicate (never bypassable)
+  // First pass: exact name AND same category (hard duplicate unless allowExactOverride is true)
   for (const item of items) {
     if (excludeId != null && String(item.id) === String(excludeId)) continue;
 
@@ -121,8 +129,9 @@ export const checkDuplicateOrSimilar = (newName, existingItems, excludeId = null
     const normExistingCat = String(item.category || 'GENERAL').trim().replace(/\s+/g, ' ').toUpperCase();
     if (normExisting === normNew && normExistingCat === normNewCat) {
       return {
-        isHardDuplicate: true,
+        isHardDuplicate: !allowExactOverride,
         isExactMatch: true,
+        isSameCategoryExact: true,
         matchName: item.name,
         matchCategory: item.category || 'GENERAL'
       };

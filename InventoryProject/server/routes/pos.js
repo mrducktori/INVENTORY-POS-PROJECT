@@ -3,6 +3,7 @@ import { requireFeature } from "../services/featureService.js";
 import * as posController from "../controllers/posController.js";
 import { requireAuth, requireRole } from "../middleware/authMiddleware.js";
 import { requirePermission } from "../middleware/permissionMiddleware.js";
+import { createLimiter } from "../middleware/rateLimiter.js";
 
 const router = express.Router();
 // Role alone is not enough: a Custom user must also hold the POS page permission.
@@ -10,21 +11,27 @@ const requireCafeRole = [requireRole("Owner", "Admin", "Staff", "Custom"), requi
 
 // Public route for the landing page visual menu
 router.get("/products", posController.getProducts);
-// Everything below is the POS app itself; /products above stays public for the landing menu.
-router.use(requireFeature("POS"));
 
-// Protected routes — only logged-in cafe staff/admins can access full POS catalog or process sales
-router.get("/catalog", requireAuth, requireCafeRole, posController.getPosCatalog);
-router.post("/sale", requireAuth, requireCafeRole, posController.createSale);
-router.post("/payment-intent", requireAuth, requireCafeRole, posController.createPaymentIntent);
-
-router.get("/settings", requireAuth, requireCafeRole, posController.getPosSettings);
-router.put("/settings", requireAuth, requireRole("Owner", "Admin"), posController.updatePosSettings);
-
-// Void / Return / Refund & Manager PIN Management
-router.post("/sales/:id/void", requireAuth, requireCafeRole, posController.voidOrRefundSale);
+// Manager PIN management lives in Account Manager (not tied to the POS Register feature switch)
 router.get("/pins", requireAuth, requireRole("Owner", "Admin"), posController.getManagerPinStatus);
 router.post("/pin", requireAuth, requireRole("Owner", "Admin"), posController.setManagerPin);
+
+// Everything below is the POS app itself; requireAuth runs before requireFeature so
+// unauthenticated requests still receive 401 instead of 403.
+router.use(requireAuth, requireFeature("POS"));
+
+// Protected routes — only logged-in cafe staff/admins can access full POS catalog or process sales
+router.get("/catalog", requireCafeRole, posController.getPosCatalog);
+router.post("/sale", requireCafeRole, posController.createSale);
+router.post("/payment-intent", requireCafeRole, posController.createPaymentIntent);
+router.post("/ocr-gcash", createLimiter, requireCafeRole, posController.scanGcashReceipt);
+router.post("/upload-proof", createLimiter, requireCafeRole, posController.uploadPosProofImage);
+
+router.get("/settings", requireCafeRole, posController.getPosSettings);
+router.put("/settings", requireRole("Owner", "Admin"), posController.updatePosSettings);
+
+// Void / Return / Refund
+router.post("/sales/:id/void", requireCafeRole, posController.voidOrRefundSale);
 
 // Shift Management (X-Reading & Z-Reading)
 router.get("/shifts/current", requireAuth, requireCafeRole, posController.getCurrentShift);

@@ -88,6 +88,7 @@ const Dashboard = () => {
   const initialRoute = useMemo(() => resolveInitialRoute(user, getDefaultTab()), [user, getDefaultTab]);
   const [activeTab, setActiveTab] = useState(initialRoute.tab);
   const [activeSubTab, setActiveSubTab] = useState(initialRoute.subTab);
+  const [poQueue, setPoQueue] = useState([]);
 
   const isAuthorized = useCallback((tab) => canAccess(user, tab), [user]);
   const defaultTab = getDefaultTab();
@@ -132,7 +133,7 @@ const Dashboard = () => {
   }, [isAuthorized, getDefaultTab]);
 
   useEffect(() => {
-    if (!effectiveTab) return;
+    if (!featuresReady || !effectiveTab) return;
     const routeString = effectiveSubTab ? `${effectiveTab}/${effectiveSubTab}` : effectiveTab;
     if (typeof window !== 'undefined') {
       const currentRaw = window.location.hash.replace(/^#\/?/, '');
@@ -148,7 +149,7 @@ const Dashboard = () => {
     try {
       localStorage.setItem('coftea_active_tab', routeString);
     } catch { /* ignore storage errors */ }
-  }, [effectiveTab, effectiveSubTab]);
+  }, [effectiveTab, effectiveSubTab, featuresReady]);
 
   useEffect(() => {
     const handleHashChange = () => {
@@ -215,7 +216,12 @@ const Dashboard = () => {
       case 'StockReceived':     return <StockReceived />;
 
       case 'LowStockAlerts':    return <LowStockAlerts />;
-      case 'PurchaseOrders':    return <PurchaseOrders />;
+      case 'PurchaseOrders':    return (
+        <PurchaseOrders
+          initialQueue={poQueue}
+          onClearQueue={() => setPoQueue([])}
+        />
+      );
       case 'ManageSuppliers':   return <ManageSuppliers />;
 
       case 'AuditLogs':         return <AuditLogs />;
@@ -229,7 +235,14 @@ const Dashboard = () => {
       case 'RequestProduct':    return <RequestProduct />;
       case 'ViewRequests':      return <ViewRequests />;
 
-      case 'Forecasting':       return <DemandForecasting />;
+      case 'Forecasting':       return (
+        <DemandForecasting
+          onOrderToPO={(queue) => {
+            setPoQueue(queue);
+            handleTabChange('PurchaseOrders');
+          }}
+        />
+      );
 
       case 'Reports':           return <Reports />;
 

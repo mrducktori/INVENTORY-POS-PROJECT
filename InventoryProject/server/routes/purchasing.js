@@ -2,9 +2,11 @@ import express from "express";
 import * as purchasingController from "../controllers/purchasingController.js";
 import { requireAuth, requireRole } from "../middleware/authMiddleware.js";
 import { requirePermission } from "../middleware/permissionMiddleware.js";
+import { requireFeature } from "../services/featureService.js";
 
 const router = express.Router();
 const requireCafeRole = requireRole("Owner", "Admin", "Staff", "Custom");
+const requirePoFeature = requireFeature("PurchaseOrders");
 
 router.get("/suppliers", requireAuth, requireCafeRole, purchasingController.getSuppliers);
 router.get("/price-updates", requireAuth, requireCafeRole, purchasingController.getSupplierPriceUpdates);
@@ -15,13 +17,13 @@ router.put("/suppliers/:id/archive", requireAuth, requireRole("Owner", "Admin", 
 router.put("/suppliers/:id/restore", requireAuth, requireRole("Owner", "Admin", "Custom"), requirePermission("ManageSuppliers"), purchasingController.restoreSupplier);
 router.delete("/suppliers/:id", requireAuth, requireRole("Admin", "Owner"), purchasingController.deleteSupplier);
 
-router.get("/", requireAuth, requireCafeRole, purchasingController.getPurchaseOrders);
-router.post("/", requireAuth, requireCafeRole, requirePermission("PurchaseOrders", "Forecasting"), purchasingController.createPurchaseOrder);
-router.put("/:id/status", requireAuth, requireCafeRole, requirePermission("PurchaseOrders"), purchasingController.updatePurchaseOrderStatus);
-router.patch("/:id/status", requireAuth, requireCafeRole, requirePermission("PurchaseOrders"), purchasingController.updatePurchaseOrderStatus);
-router.patch("/:id", requireAuth, requireCafeRole, requirePermission("PurchaseOrders"), purchasingController.updatePurchaseOrderStatus);
-router.patch("/purchase-orders/:id", requireAuth, requireCafeRole, requirePermission("PurchaseOrders"), purchasingController.updatePurchaseOrderStatus);
-router.put("/:id/proposals/respond", requireAuth, requireCafeRole, requirePermission("PurchaseOrders"), purchasingController.respondToSupplierProposal);
+router.get("/", requireAuth, requireCafeRole, requirePoFeature, purchasingController.getPurchaseOrders);
+router.post("/", requireAuth, requireCafeRole, requirePoFeature, requirePermission("PurchaseOrders", "Forecasting"), purchasingController.createPurchaseOrder);
+router.put("/:id/status", requireAuth, requireCafeRole, requirePoFeature, requirePermission("PurchaseOrders"), purchasingController.updatePurchaseOrderStatus);
+router.patch("/:id/status", requireAuth, requireCafeRole, requirePoFeature, requirePermission("PurchaseOrders"), purchasingController.updatePurchaseOrderStatus);
+router.patch("/:id", requireAuth, requireCafeRole, requirePoFeature, requirePermission("PurchaseOrders"), purchasingController.updatePurchaseOrderStatus);
+router.patch("/purchase-orders/:id", requireAuth, requireCafeRole, requirePoFeature, requirePermission("PurchaseOrders"), purchasingController.updatePurchaseOrderStatus);
+router.put("/:id/proposals/respond", requireAuth, requireCafeRole, requirePoFeature, requirePermission("PurchaseOrders"), purchasingController.respondToSupplierProposal);
 
 // Suppliers can only see their own POs
 router.get("/my-orders", requireAuth, requireRole('Supplier'), purchasingController.getSupplierOwnOrders);
@@ -31,6 +33,8 @@ router.patch("/my-orders/:id/status", requireAuth, requireRole('Supplier'), purc
 router.patch("/my-orders/:id", requireAuth, requireRole('Supplier'), purchasingController.updateSupplierOrderStatus);
 // Suppliers submit item-by-item availability, proposed dates, and reasons
 router.put("/my-orders/:id/item-responses", requireAuth, requireRole('Supplier'), purchasingController.submitSupplierItemResponses);
+// Suppliers encode batch expiration dates prior to dispatch
+router.put("/my-orders/:id/item-expiries", requireAuth, requireRole('Supplier'), purchasingController.saveSupplierItemExpiries);
 // Suppliers can view and update their own catalog pricing
 router.get("/my-catalog", requireAuth, requireRole('Supplier'), purchasingController.getSupplierOwnCatalog);
 router.put("/my-catalog/prices", requireAuth, requireRole('Supplier'), purchasingController.updateSupplierOwnCatalog);

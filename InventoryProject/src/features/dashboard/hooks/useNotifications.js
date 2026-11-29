@@ -46,8 +46,10 @@ export const isNotificationAllowedForUser = (notification, user) => {
     return true;
   }
 
-  // Owners and admins see everything.
+  // Owners and admins see everything unless a feature is disabled.
   if (role === 'Owner' || role === 'Admin') {
+    if (notification.category === 'PO') return canAccess(user, 'PurchaseOrders');
+    if (notification.category === 'SUPPLIER') return canAccess(user, 'ManageSuppliers');
     return true;
   }
 
@@ -326,8 +328,8 @@ export const useNotifications = (lowStockItems = EMPTY_LOW_STOCK, userOverride =
 
   const isSupplierUser = String(activeUser?.role || '').toLowerCase() === 'supplier';
   const canViewStock = !activeUser || activeUser.role === 'Owner' || activeUser.role === 'Admin' || activeUser.role === 'Staff' || canAccess(activeUser, 'ProductStockTracker') || canAccess(activeUser, 'RawMaterialTracker') || canAccess(activeUser, 'POS') || canAccess(activeUser, 'Products');
-  const canViewPOs = activeUser?.role === 'Owner' || activeUser?.role === 'Admin' || canAccess(activeUser, 'PurchaseOrders') || isSupplierUser;
-  const canViewSuppliers = activeUser?.role === 'Owner' || activeUser?.role === 'Admin' || canAccess(activeUser, 'ManageSuppliers');
+  const canViewPOs = isSupplierUser || canAccess(activeUser, 'PurchaseOrders');
+  const canViewSuppliers = canAccess(activeUser, 'ManageSuppliers');
 
   const saveReadIds = useCallback((newReadIds) => {
     const state = getUserState(userKey);

@@ -163,19 +163,19 @@ const Navbar = ({ activeTab, onTabChange }) => {
     Array.isArray(currentUser?.hidden_nav_sections) ? currentUser.hidden_nav_sections : []
   );
   const toggleSectionHidden = (label) => {
-    setHiddenSections((prev) => {
-      const next = prev.includes(label) ? prev.filter((l) => l !== label) : [...prev, label];
-      try {
-        const stored = JSON.parse(localStorage.getItem('user') || 'null');
-        if (stored) localStorage.setItem('user', JSON.stringify({ ...stored, hidden_nav_sections: next }));
-      } catch {
-        // ignore storage errors
-      }
-      saveNavPrefs(next).catch(() => {
-        // A failed save just means it may not follow this account to another device/login;
-        // the local toggle above still takes effect immediately for this session.
-      });
-      return next;
+    const next = hiddenSections.includes(label)
+      ? hiddenSections.filter((l) => l !== label)
+      : [...hiddenSections, label];
+    setHiddenSections(next);
+    try {
+      const stored = JSON.parse(localStorage.getItem('user') || 'null');
+      if (stored) localStorage.setItem('user', JSON.stringify({ ...stored, hidden_nav_sections: next }));
+    } catch {
+      // ignore storage errors
+    }
+    saveNavPrefs(next).catch(() => {
+      // A failed save just means it may not follow this account to another device/login;
+      // the local toggle above still takes effect immediately for this session.
     });
   };
   const [expanded, setExpanded] = useState(null);
@@ -280,7 +280,7 @@ const Navbar = ({ activeTab, onTabChange }) => {
         .map((item) => (item.submenu
           ? { ...item, submenu: item.submenu.filter((s) => canAccess(currentUser, s.value)) }
           : item))
-        .filter((item) => !item.submenu || item.submenu.length > 0);
+        .filter((item) => (item.submenu ? item.submenu.length > 0 : canAccess(currentUser, item.value)));
 
   const getExpandedGroup = () => {
     for (const item of menuItems) {

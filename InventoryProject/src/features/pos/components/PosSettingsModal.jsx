@@ -7,9 +7,7 @@ import InfoTip from '../../../components/shared/InfoTip';
 import { getCurrentUser } from '../../../utils/authUtils';
 
 const PROVIDERS = [
-  { id: 'GCASH', label: 'GCash' },
-  { id: 'MAYA', label: 'Maya' },
-  { id: 'QRPH', label: 'QRPH' }
+  { id: 'GCASH', label: 'GCash' }
 ];
 
 const BUILTIN_DISCOUNT_IDS = new Set(['SENIOR', 'PWD', 'STUDENT', 'STAFF']);
@@ -98,6 +96,7 @@ const PosSettingsModal = ({ allIngredients = [], initialSettings = null, onSaved
   const [showPromoGuide, setShowPromoGuide] = useState(false);
   const isOwner = getCurrentUser()?.role === 'Owner';
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [savedStatutoryUnlocked, setSavedStatutoryUnlocked] = useState(Boolean(initialSettings?.statutory_unlocked));
 
   const [newPromo, setNewPromo] = useState({
     code: '',
@@ -122,6 +121,7 @@ const PosSettingsModal = ({ allIngredients = [], initialSettings = null, onSaved
         const data = await getPosSettings();
         if (mounted && data) {
           setSettings(buildDefaultSettings(data));
+          setSavedStatutoryUnlocked(Boolean(data.statutory_unlocked));
           setLoadFailed(false);
         }
       } catch (err) {
@@ -303,6 +303,7 @@ const PosSettingsModal = ({ allIngredients = [], initialSettings = null, onSaved
       const saved = await updatePosSettings({ ...settings, confirm_password: confirmPassword });
       setConfirmPassword('');
       setSettings(buildDefaultSettings(saved));
+      setSavedStatutoryUnlocked(Boolean(saved?.statutory_unlocked));
       onSaved?.(saved);
       setNotice({ type: 'success', text: 'POS Store Setup saved and active across registers.' });
     } catch (err) {
@@ -413,7 +414,7 @@ const PosSettingsModal = ({ allIngredients = [], initialSettings = null, onSaved
                           >
                             {settings.statutory_unlocked ? 'Lock again' : 'Unlock Senior / PWD rates'}
                           </button>
-                          {(settings.statutory_unlocked || initialSettings?.statutory_unlocked) && (
+                          {(settings.statutory_unlocked || savedStatutoryUnlocked) && (
                             <input
                               type="password"
                               autoComplete="current-password"
@@ -787,7 +788,7 @@ const PosSettingsModal = ({ allIngredients = [], initialSettings = null, onSaved
               {activeTab === 'QR_WALLETS' && (
                 <div className="space-y-4">
                   <div className="p-3.5 bg-zinc-50 border border-zinc-200 rounded-xl text-xs text-zinc-700 leading-relaxed">
-                    Upload the client&rsquo;s merchant/personal static QR code image and account number for GCash, Maya, or QRPH. Cashiers see this QR image during checkout for manual reference verification today, while the system stays ready for future live gateway webhooks.
+                    Upload your store&rsquo;s GCash static QR code image and account number. Cashiers see this QR image during checkout alongside GCash receipt OCR verification, while keeping the channel ready for future live e-wallet or QR gateways.
                   </div>
 
                   <div className="grid grid-cols-1 gap-4">

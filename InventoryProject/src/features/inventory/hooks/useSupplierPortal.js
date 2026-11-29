@@ -1,12 +1,31 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
-import { getSupplierOwnOrders, updateSupplierOrderStatus, submitSupplierItemResponses } from '../../../api/purchasingApi';
-import { isDatePast, getDaysOverdue } from '../../../utils/dateUtils';
+import { getSupplierOwnOrders, updateSupplierOrderStatus, submitSupplierItemResponses, saveSupplierItemExpiries } from '../../../api/purchasingApi';
+import { isDatePast, getDaysOverdue, getManilaDateOnly } from '../../../utils/dateUtils';
 
 export const isPOOverdue = (po) => {
   if (!po) return false;
   if (po.is_overdue !== undefined) return Boolean(po.is_overdue);
   const isTerminal = ['Received', 'Cancelled', 'Declined', 'DECLINED'].includes(po.status);
-  return !isTerminal && isDatePast(po.expected_date);
+  if (isTerminal || !isDatePast(po.expected_date)) return false;
+  if (po.created_at) {
+    const createdMs = new Date(po.created_at).getTime();
+    if (Number.isFinite(createdMs) && Date.now() - createdMs < 24 * 60 * 60 * 1000) return false;
+  }
+  return true;
+};
+
+export const poHasAllValidExpiries = (po, todayManila = getManilaDateOnly()) => {
+  const items = po?.purchase_order_items || [];
+  if (items.length === 0) return true;
+  for (const item of items) {
+    if (item.supplier_response?.status === 'UNAVAILABLE') continue;
+    if (item.is_received || Number(item.quantity_received || 0) >= Number(item.quantity || 0)) continue;
+    const isPerishable = !(item.ingredients?.is_perishable === false || item.ingredients?.is_perishable === 'false');
+    if (!isPerishable) continue;
+    const exp = item.expiry_date ? String(item.expiry_date).split('T')[0] : '';
+    if (!exp || exp < todayManila) return false;
+  }
+  return true;
 };
 
 export const getPODaysOverdue = (po) => {
@@ -117,6 +136,11 @@ export const useSupplierPortal = () => {
     fetchOrders(true);
   }, [fetchOrders]);
 
+  const handleSaveItemExpiries = useCallback(async (poId, itemsPayload) => {
+    await saveSupplierItemExpiries(poId, itemsPayload);
+    await fetchOrders(true);
+  }, [fetchOrders]);
+
   const toggleExpand = useCallback((id) => {
     setExpandedId(prev => (prev === id ? null : id));
   }, []);
@@ -173,6 +197,7 @@ export const useSupplierPortal = () => {
     handleDeclineSubmit,
     handlePostponeSubmit,
     handleReviewSubmit,
+    handleSaveItemExpiries,
     overdueCount, pendingCount, proposalsCount, activeCount, completedCount,
     filteredOrders, paginatedOrders
   };

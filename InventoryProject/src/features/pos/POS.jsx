@@ -21,7 +21,7 @@ import { usePOS } from "./hooks/usePOS";
 const WORKSPACE_TABS = [
   { id: "REGISTER", label: "Register" },
   { id: "KDS", label: "Order Queue / KDS" },
-  { id: "VOIDS", label: "Void & Refund" },
+  { id: "VOIDS", label: "Void Sales" },
   { id: "SHIFTS", label: "Shifts (X/Z)" }
 ];
 

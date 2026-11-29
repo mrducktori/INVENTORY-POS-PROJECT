@@ -39,6 +39,26 @@ const validateProductInput = (body, { isUpdate = false } = {}) => {
     description = null;
   }
 
+  let image_url = body.image_url;
+  if (image_url !== undefined && image_url !== null && String(image_url).trim() !== '') {
+    const trimmedUrl = String(image_url).trim();
+    const isSafeRelative = trimmedUrl.startsWith('/') && !/^\/[/\\]/.test(trimmedUrl);
+    let isSafeHttp = false;
+    try {
+      isSafeHttp = ['http:', 'https:'].includes(new URL(trimmedUrl).protocol);
+    } catch {
+      isSafeHttp = false;
+    }
+    if (!isSafeRelative && !isSafeHttp) {
+      const err = new Error('Product image_url must be a valid http(s) URL or relative path.');
+      err.status = 400;
+      throw err;
+    }
+    image_url = trimmedUrl;
+  } else {
+    image_url = image_url === '' ? null : (image_url ?? null);
+  }
+
   const price = validateNumberBound(body.price, {
     label: 'Product price',
     min: LIMITS.PRODUCT_PRICE_MIN,
@@ -203,43 +223,34 @@ const validateProductInput = (body, { isUpdate = false } = {}) => {
     });
   }
 
-  return { name, category, description, price, low_stock_threshold, shelf_life_days, stock_quantity, sizes, hidden_sizes, add_ons, initial_recipes };
+  return { name, category, description, image_url, price, low_stock_threshold, shelf_life_days, stock_quantity, sizes, hidden_sizes, add_ons, initial_recipes };
 };
 
 const findProductDuplicateConflict = async ({ name, category, excludeId = null, force = false }) => {
+  if (force) return null;
   const { data: existingProducts, error } = await supabase
     .from("products")
     .select("id, name, category, is_archived");
   if (error) throw error;
 
-  const dup = checkCompositeDuplicate(name, category, existingProducts || [], excludeId);
+  const dup = checkCompositeDuplicate(name, category, existingProducts || [], excludeId, {
+    allowExactDuplicateWithWarning: true
+  });
   if (!dup) return null;
 
-  if (dup.isHardDuplicate) {
-    const archivedNote = dup.isArchived ? ' (archived)' : '';
-    return {
-      status: 409,
-      body: {
-        error: `Product "${dup.matchName}"${archivedNote} already exists under category "${dup.matchCategory}". Duplicate items in the same category are not allowed.`,
-        is_hard_duplicate: true
-      }
-    };
-  }
-
-  if (dup.isDuplicateWarning && !force) {
-    const errorMsg = dup.reason === 'SAME_NAME_DIFF_CATEGORY'
-      ? `A product named "${dup.matchName}" already exists under category "${dup.matchCategory}".`
-      : `A product with a similar name ("${dup.matchName}" in "${dup.matchCategory}") already exists.`;
-    return {
-      status: 409,
-      body: {
-        error: errorMsg,
-        is_duplicate_warning: true
-      }
-    };
-  }
-
-  return null;
+  const archivedNote = dup.isArchived ? ' (archived)' : '';
+  const errorMsg = dup.reason === 'SAME_NAME_SAME_CATEGORY'
+    ? `A product named "${dup.matchName}"${archivedNote} already exists under category "${dup.matchCategory}".`
+    : dup.reason === 'SAME_NAME_DIFF_CATEGORY'
+    ? `A product named "${dup.matchName}"${archivedNote} already exists under category "${dup.matchCategory}".`
+    : `A product with a similar name ("${dup.matchName}" in "${dup.matchCategory}") already exists.`;
+  return {
+    status: 409,
+    body: {
+      error: errorMsg,
+      is_duplicate_warning: true
+    }
+  };
 };
 
 router.get('/', async (req, res) => {
@@ -267,10 +278,31 @@ router.get('/', async (req, res) => {
   }
 });
 
+const isMissingProductColumn = (err, colName) => {
+  if (!err) return false;
+  const msg = String(err.message || '').toLowerCase();
+  return (err.code === '42703' || err.code === 'PGRST204' || msg.includes('column')) && (!colName || msg.includes(colName));
+};
+
+const mutateProductWithColumnFallback = async (execFn, payload) => {
+  const working = { ...payload };
+  let res = await execFn(working);
+  if (!res.error) return res;
+  for (const col of ['hidden_sizes', 'shelf_life_days']) {
+    if (Object.prototype.hasOwnProperty.call(working, col) && isMissingProductColumn(res.error, col)) {
+      delete working[col];
+      res = await execFn(working);
+      if (!res.error) return res;
+    }
+  }
+  return res;
+};
+
 router.post('/', requirePermission('ManageProducts'), async (req, res) => {
   try {
-    const { track_stock, image_url, force_create } = req.body;
+    const { track_stock, force_create } = req.body;
     const validated = validateProductInput(req.body);
+    const image_url = validated.image_url;
 
     const conflict = await findProductDuplicateConflict({
       name: validated.name,
@@ -299,26 +331,27 @@ router.post('/', requirePermission('ManageProducts'), async (req, res) => {
       }
     }
 
-    const { data, error } = await supabase
-      .from('products')
-      .insert([{
-        name: validated.name,
-        category: validated.category,
-        price: validated.price,
-        estimated_cost,
-        description: validated.description,
-        image_url,
-        is_archived: false,
-        track_stock: track_stock || false,
-        stock_quantity: validated.stock_quantity,
-        low_stock_threshold: validated.low_stock_threshold,
-        ...(validated.shelf_life_days !== undefined ? { shelf_life_days: validated.shelf_life_days } : {}),
-        sizes: validated.sizes,
-        ...(validated.hidden_sizes !== undefined ? { hidden_sizes: validated.hidden_sizes } : {}),
-        add_ons: validated.add_ons
-      }])
-      .select()
-      .single();
+    const insertPayload = {
+      name: validated.name,
+      category: validated.category,
+      price: validated.price,
+      estimated_cost,
+      description: validated.description,
+      image_url,
+      is_archived: false,
+      track_stock: track_stock || false,
+      stock_quantity: validated.stock_quantity,
+      low_stock_threshold: validated.low_stock_threshold,
+      ...(validated.shelf_life_days !== undefined ? { shelf_life_days: validated.shelf_life_days } : {}),
+      sizes: validated.sizes,
+      ...(validated.hidden_sizes !== undefined ? { hidden_sizes: validated.hidden_sizes } : {}),
+      add_ons: validated.add_ons
+    };
+
+    const { data, error } = await mutateProductWithColumnFallback(
+      (p) => supabase.from('products').insert([p]).select().single(),
+      insertPayload
+    );
     if (error) throw error;
 
     if (validated.initial_recipes.length > 0) {
@@ -370,8 +403,9 @@ router.post('/', requirePermission('ManageProducts'), async (req, res) => {
 // flow (subtract).
 router.put('/:id', requirePermission('ManageProducts'), async (req, res) => {
   try {
-    const { track_stock, image_url, force_update } = req.body;
+    const { track_stock, force_update } = req.body;
     const validated = validateProductInput(req.body, { isUpdate: true });
+    const image_url = validated.image_url;
 
     // Check for duplicates only when the name or category changes, so an unchanged product stays
     // editable even if an archived twin with the same name exists.
@@ -409,12 +443,10 @@ router.put('/:id', requirePermission('ManageProducts'), async (req, res) => {
       ...(validated.shelf_life_days !== undefined ? { shelf_life_days: validated.shelf_life_days } : {})
     };
 
-    const { data, error } = await supabase
-      .from('products')
-      .update(updatePayload)
-      .eq('id', req.params.id)
-      .select()
-      .single();
+    const { data, error } = await mutateProductWithColumnFallback(
+      (p) => supabase.from('products').update(p).eq('id', req.params.id).select().single(),
+      updatePayload
+    );
     if (error) throw error;
 
     await recalculateProductEstimatedCost(req.params.id);

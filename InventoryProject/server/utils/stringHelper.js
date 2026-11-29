@@ -98,7 +98,13 @@ const isSameNormalizedName = (a, b) => {
  * Same name and category is a hard block; same name in another category, or a similar name in
  * the same category, is a soft warning.
  */
-export const checkCompositeDuplicate = (newName, newCategory, existingItems, excludeId = null) => {
+export const checkCompositeDuplicate = (
+  newName,
+  newCategory,
+  existingItems,
+  excludeId = null,
+  { allowExactDuplicateWithWarning = false } = {}
+) => {
   const candidates = (existingItems || []).filter(
     (item) => item && (excludeId === null || excludeId === undefined || String(item.id) !== String(excludeId))
   );
@@ -113,8 +119,9 @@ export const checkCompositeDuplicate = (newName, newCategory, existingItems, exc
   for (const item of ordered) {
     if (isSameNormalizedName(item.name, newName) && normalizeCategory(item.category) === targetCat) {
       return {
-        isHardDuplicate: true,
-        isDuplicateWarning: false,
+        isHardDuplicate: !allowExactDuplicateWithWarning,
+        isDuplicateWarning: Boolean(allowExactDuplicateWithWarning),
+        reason: 'SAME_NAME_SAME_CATEGORY',
         matchName: item.name,
         matchCategory: item.category || 'GENERAL',
         isArchived: Boolean(item.is_archived)

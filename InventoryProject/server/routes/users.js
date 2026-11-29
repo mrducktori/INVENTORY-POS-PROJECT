@@ -32,7 +32,7 @@ const PRIVILEGED_ERROR = 'Only the Owner can create or modify Admin/Owner accoun
 // every route this guards) throttles repeated wrong-password attempts.
 async function requireOwnPassword(req, res, next) {
   try {
-    const pw = String(req.body.confirm_password || '');
+    const pw = String(req.body?.confirm_password || '');
     if (!pw) {
       return res.status(400).json({ error: 'Re-enter your password to confirm this change.', code: 'CONFIRM_PASSWORD_REQUIRED' });
     }
@@ -335,6 +335,10 @@ router.put('/:id', requireAuth, requireRole('Admin', 'Owner'), userManagementLim
       return res.status(400).json({ error: 'Cannot demote the Owner. Transfer ownership to another user instead.' });
     }
 
+    if (role === 'Owner' && (status ?? existingTarget?.status) !== 'ACTIVE') {
+      return res.status(400).json({ error: 'Only an ACTIVE account can be promoted to Owner.' });
+    }
+
     if (role === 'Supplier' && !supplier_id) {
       return res.status(400).json({ error: 'Supplier role requires a linked supplier.' });
     }
@@ -425,7 +429,7 @@ router.put('/:id', requireAuth, requireRole('Admin', 'Owner'), userManagementLim
 // check and no password re-confirmation -- those guard actual account changes, not this.
 router.put('/me/nav-prefs', requireAuth, async (req, res) => {
   try {
-    const raw = req.body.hidden_nav_sections;
+    const raw = req.body?.hidden_nav_sections;
     if (!Array.isArray(raw) || raw.length > 30 || raw.some((s) => typeof s !== 'string' || s.length > 60)) {
       return res.status(400).json({ error: 'hidden_nav_sections must be an array of short strings.' });
     }

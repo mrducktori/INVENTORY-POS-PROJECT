@@ -2,6 +2,8 @@ import * as posService from "../services/posService.js";
 import * as posOperationsService from "../services/posOperationsService.js";
 import * as forecastService from "../services/forecastService.js";
 import * as extraSuppliesService from "../services/extraSuppliesService.js";
+import * as ocrService from "../services/ocrService.js";
+import * as cmsService from "../services/cmsService.js";
 import { logAudit } from "../utils/auditHelper.js";
 
 // End-of-day totals feed the forecast; a failed refresh must never fail the sale/shift action.
@@ -35,6 +37,7 @@ export const createSale = async (req, res) => {
       order_type,
       discount_type,
       discount_id_number,
+      discount_id_photo_url,
       customer_name,
       promo_code,
       custom_discount_mode,
@@ -139,6 +142,7 @@ export const createSale = async (req, res) => {
           itemPrices,
           discount_type,
           discount_id_number,
+          discount_id_photo_url,
           customer_name,
           promo_code,
           custom_discount_mode,
@@ -267,14 +271,55 @@ export const voidOrRefundSale = async (req, res) => {
       sale_id: req.params.id,
       action_type: req.body?.action_type,
       reason: req.body?.reason,
-      restock_policy: req.body?.restock_policy,
-      manager_pin: req.body?.manager_pin,
+      manager_username: req.body?.manager_username,
+      manager_password: req.body?.manager_password,
       requested_by_user: req.user
     });
     refreshInBackground(forecastService.refreshDailySummaryForSale(req.params.id));
     res.json(record);
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message });
+  }
+};
+
+export const scanGcashReceipt = async (req, res) => {
+  try {
+    const result = await ocrService.scanGcashReceipt({
+      base64Image: req.body?.image_base64 ?? req.body?.base64Data ?? null,
+      mimeType: req.body?.mime_type ?? req.body?.mimeType ?? null
+    });
+    await logAudit("GCASH_RECEIPT_OCR_SCANNED", req.user?.id || null, {
+      engine: result.engine,
+      found_reference: Boolean(result.reference_number)
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+};
+
+export const uploadPosProofImage = async (req, res) => {
+  try {
+    const { fileName, mimeType, base64Data } = req.body || {};
+    const resolvedFileName = fileName || "id-proof.png";
+    const resolvedMimeType = mimeType || "image/png";
+    cmsService.validateCmsImageUpload({
+      fileName: resolvedFileName,
+      mimeType: resolvedMimeType,
+      base64Data
+    });
+    const publicUrl = await cmsService.uploadCmsImageToStorage({
+      fileName: `pos-proof_${resolvedFileName}`,
+      mimeType: resolvedMimeType,
+      base64Data
+    });
+    await logAudit("POS_PROOF_IMAGE_UPLOADED", req.user?.id || null, {
+      file_name: resolvedFileName,
+      public_url: publicUrl
+    });
+    res.json({ publicUrl });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message || "Failed to upload proof image." });
   }
 };
 
@@ -342,7 +387,7 @@ export const closeShiftZReading = async (req, res) => {
 
 export const getShiftHistory = async (req, res) => {
   try {
-    const history = await posOperationsService.getShiftHistory();
+    const history = await posOperationsService.getShiftHistory(req.user);
     res.json(history);
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message });
