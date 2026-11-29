@@ -19,13 +19,10 @@ const getPoItemExpiriesMap = async () => {
     .select("description")
     .eq("section_key", PO_EXPIRIES_STORE_KEY)
     .maybeSingle();
-  if (error) return {};
-  try {
-    const parsed = JSON.parse(data?.description || "{}");
-    return parsed && typeof parsed === "object" ? parsed : {};
-  } catch {
-    return {};
-  }
+  // Throw (never return {}): the save path writes this map back and would wipe every expiry.
+  if (error) throw error;
+  const parsed = JSON.parse(data?.description || "{}");
+  return parsed && typeof parsed === "object" ? parsed : {};
 };
 
 const savePoItemExpiriesMap = async (map) => {
@@ -1216,7 +1213,8 @@ export const saveSupplierItemExpiries = async (poId, items = [], supplierUserId 
     cleaned.push({ item_id: itemId, expiry_date, batch_code });
   }
 
-  await withPoLock(String(poId), async () => {
+  // Store-wide lock: all POs share one cms_content row. Distinct key; nothing inside takes a PO lock.
+  await withPoLock(`store:${PO_EXPIRIES_STORE_KEY}`, async () => {
     const map = await getPoItemExpiriesMap();
     for (const c of cleaned) {
       if (c.expiry_date || c.batch_code) {

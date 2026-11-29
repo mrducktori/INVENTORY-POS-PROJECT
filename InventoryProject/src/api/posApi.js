@@ -225,7 +225,7 @@ export async function scanGcashReceiptFile(file) {
   return scanGcashReceipt({ image_base64: dataUrl, mime_type: mimeType });
 }
 
-/** Upload Senior/PWD ID proof photo to pos-proofs bucket and return publicUrl */
+/** Upload Senior/PWD ID proof photo to private pos-proofs bucket; returns { path, signedUrl } */
 export async function uploadPosProofImage(file) {
   const { dataUrl, mimeType, fileName } = await fileToBase64Payload(file, { maxDim: 1400, quality: 0.85 });
   return apiCall("/pos/upload-proof", {

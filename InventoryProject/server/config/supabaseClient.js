@@ -22,10 +22,11 @@ for (const envPath of envPaths) {
 
 // Support both standard SUPABASE_URL and frontend VITE_SUPABASE_URL
 const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
-const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_KEY;
+const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
+// No anon-key fallback: with RLS locked down, an anon key silently returns empty data.
 if (!supabaseUrl || !supabaseKey) {
-  throw new Error("Missing Supabase URL or Key in environment variables. Please check SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.");
+  throw new Error("Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY in environment variables (the anon SUPABASE_KEY is not accepted).");
 }
 
 export const supabase = createClient(supabaseUrl, supabaseKey, {

@@ -5,6 +5,7 @@ import { requireRole } from "../middleware/authMiddleware.js";
 import { requirePermission } from "../middleware/permissionMiddleware.js";
 import * as posOperationsService from "../services/posOperationsService.js";
 import { allocateDiscount } from "../utils/allocateDiscount.js";
+import { signPosProof } from "../services/cmsService.js";
 
 const router = express.Router();
 router.use(requireRole('Owner', 'Admin', 'Staff', 'Custom'));
@@ -517,7 +518,10 @@ router.get('/:id', async (req, res) => {
       posOperationsService.getSaleMetadataMap()
     ]);
     if (error) throw error;
-    res.json(enrichSalesWithMetadata([data], voidsMap, metaMap)[0]);
+    const sale = enrichSalesWithMetadata([data], voidsMap, metaMap)[0];
+    const proofPath = sale?.discount_details?.id_photo_path;
+    if (proofPath) sale.discount_details = { ...sale.discount_details, id_photo_url: await signPosProof(proofPath) };
+    res.json(sale);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

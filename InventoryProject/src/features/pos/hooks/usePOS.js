@@ -93,6 +93,19 @@ const resolveConfiguredItemDetails = (product, options, categorySettings) => {
   };
 };
 
+// Only fields the server hashes; excludes volatile data (stock_quantity) rewritten by catalog refetch.
+const cartSignature = (cart, orderType) =>
+  JSON.stringify([
+    orderType,
+    cart.map((i) => [
+      i.id,
+      i.qty,
+      i.cup_size || i.cup_size_obj?.name || null,
+      (i.add_ons || []).map((a) => [a.id ?? a.name ?? null, a.customer_qty ?? a.quantity ?? 1]),
+      i.modifiers || null
+    ])
+  ]);
+
 const newIdempotencyKey = () =>
   typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
     ? crypto.randomUUID()
@@ -264,11 +277,11 @@ export const usePOS = () => {
   useEffect(() => {
     saveStored("cart", cart);
     // Cart changed: its receipt key no longer matches the payload.
-    if (directKeyRef.current && directKeyRef.current.sig !== JSON.stringify(cart)) {
+    if (directKeyRef.current && directKeyRef.current.sig !== cartSignature(cart, orderType)) {
       directKeyRef.current = null;
       saveStored("cartKey", null);
     }
-  }, [cart]);
+  }, [cart, orderType]);
 
   useEffect(() => {
     saveStored("ongoingOrders", ongoingOrders);
@@ -870,7 +883,7 @@ export const usePOS = () => {
     }
 
     const total = calculateTotal();
-    const sig = JSON.stringify(cart);
+    const sig = cartSignature(cart, orderType);
     if (directKeyRef.current?.sig !== sig) {
       directKeyRef.current = { key: newIdempotencyKey(), sig };
       saveStored("cartKey", directKeyRef.current);
@@ -1080,7 +1093,7 @@ export const usePOS = () => {
             label: discountLabel,
             customer_name: paymentData.customerName || null,
             discount_id_number: paymentData.discountIdNumber || null,
-            id_photo_url: paymentData.discountIdPhotoUrl || null,
+            id_photo_url: paymentData.discountIdPhotoPreview || null,
             promo_code: paymentData.promoCode || null
           }
         : null);

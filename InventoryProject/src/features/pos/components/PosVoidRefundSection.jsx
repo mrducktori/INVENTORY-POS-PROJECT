@@ -123,7 +123,6 @@ const PosVoidRefundSection = () => {
       const res = await voidOrRefundSale(selectedSale.id, {
         action_type: 'VOID',
         reason: reason.trim(),
-        restock_policy: 'WASTAGE',
         manager_username: cleanUsername,
         manager_password: managerPassword
       });

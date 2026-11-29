@@ -156,6 +156,7 @@ export const createSale = async (req, res) => {
           payments,
           finalTotal: discountResult.final_total
         });
+        await posOperationsService.assertGcashReferencesUnused(paymentResult.payments);
 
         // Price, size and add-on data all come from the server catalog, never the client payload.
         const authoritativeCart = cart.map((item, idx) => ({
@@ -303,21 +304,16 @@ export const uploadPosProofImage = async (req, res) => {
     const { fileName, mimeType, base64Data } = req.body || {};
     const resolvedFileName = fileName || "id-proof.png";
     const resolvedMimeType = mimeType || "image/png";
-    cmsService.validateCmsImageUpload({
+    const path = await cmsService.uploadPosProof({
       fileName: resolvedFileName,
-      mimeType: resolvedMimeType,
-      base64Data
-    });
-    const publicUrl = await cmsService.uploadCmsImageToStorage({
-      fileName: `pos-proof_${resolvedFileName}`,
       mimeType: resolvedMimeType,
       base64Data
     });
     await logAudit("POS_PROOF_IMAGE_UPLOADED", req.user?.id || null, {
       file_name: resolvedFileName,
-      public_url: publicUrl
+      path
     });
-    res.json({ publicUrl });
+    res.json({ path, signedUrl: await cmsService.signPosProof(path) });
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message || "Failed to upload proof image." });
   }

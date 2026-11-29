@@ -121,17 +121,22 @@ test("Senior/PWD discounts require customer name, ID number, and safe ID photo U
     { status: 400 }
   );
 
+  const goodPath = "1700000000000_123e4567-e89b-12d3-a456-426614174000.jpg";
+  for (const bad of ["https://x", "../x", "javascript:alert(1)"]) {
+    assert.equal(ops.isValidProofPath(bad), false);
+    assert.throws(
+      () => ops.validateAndComputeDiscount({ subtotal: 224, discount_type: "SENIOR", customer_name: "Maria Santos", discount_id_number: "SC-12345", discount_id_photo_url: bad }),
+      { status: 400 }
+    );
+  }
   const valid = ops.validateAndComputeDiscount({
     subtotal: 224,
     discount_type: "SENIOR",
     customer_name: "Maria Santos",
     discount_id_number: "SC-12345",
-    discount_id_photo_url: "https://example.supabase.co/storage/v1/object/public/pos-proofs/sc-id.jpg"
+    discount_id_photo_url: goodPath
   });
-  assert.equal(
-    valid.discount_details.id_photo_url,
-    "https://example.supabase.co/storage/v1/object/public/pos-proofs/sc-id.jpg"
-  );
+  assert.equal(valid.discount_details.id_photo_path, goodPath);
   assert.equal(valid.discount_details.customer_name, "Maria Santos");
   assert.equal(valid.discount_details.discount_id_number, "SC-12345");
 });

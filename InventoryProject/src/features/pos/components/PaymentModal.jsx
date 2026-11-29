@@ -121,6 +121,7 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
   const [customerName, setCustomerName] = useState('');
   const [discountIdNumber, setDiscountIdNumber] = useState('');
   const [discountIdPhotoUrl, setDiscountIdPhotoUrl] = useState('');
+  const [discountIdPhotoPreview, setDiscountIdPhotoPreview] = useState('');
   const [uploadingIdPhoto, setUploadingIdPhoto] = useState(false);
   const [idPhotoNotice, setIdPhotoNotice] = useState('');
   const [promoCode, setPromoCode] = useState('');
@@ -324,8 +325,9 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
     try {
       setUploadingIdPhoto(true);
       const res = await uploadPosProofImage(file);
-      if (!res?.publicUrl) throw new Error('Upload succeeded without a file URL.');
-      setDiscountIdPhotoUrl(res.publicUrl);
+      if (!res?.path) throw new Error('Upload succeeded without a file path.');
+      setDiscountIdPhotoUrl(res.path);
+      setDiscountIdPhotoPreview(res.signedUrl || '');
       setIdPhotoNotice('ID photo uploaded.');
     } catch (err) {
       setError(err.message || 'Failed to upload ID photo.');
@@ -496,6 +498,7 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
         customerName: customerName.trim(),
         discountIdNumber: discountIdNumber.trim(),
         discountIdPhotoUrl: selectedDiscountOption?.requires_id ? discountIdPhotoUrl : '',
+        discountIdPhotoPreview: selectedDiscountOption?.requires_id ? discountIdPhotoPreview : '',
         promoCode: discountType === 'PROMO_CODE' ? promoCode.trim().toUpperCase() : '',
         customDiscountMode: discountType === 'CUSTOM' ? customMode : null,
         customDiscountValue: discountType === 'CUSTOM' ? parseFloat(customValue) || 0 : null,
@@ -647,13 +650,13 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
                       {discountIdPhotoUrl && (
                         <>
                           <a
-                            href={discountIdPhotoUrl}
+                            href={discountIdPhotoPreview || undefined}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 hover:underline"
                           >
                             <img
-                              src={discountIdPhotoUrl}
+                              src={discountIdPhotoPreview}
                               alt={`${selectedDiscountOption.label} ID preview`}
                               className="w-8 h-8 rounded border border-zinc-300 object-cover bg-white"
                             />
@@ -663,6 +666,7 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
                             type="button"
                             onClick={() => {
                               setDiscountIdPhotoUrl('');
+                              setDiscountIdPhotoPreview('');
                               setIdPhotoNotice('');
                             }}
                             className="px-2 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-50 rounded border border-rose-200 bg-white cursor-pointer"

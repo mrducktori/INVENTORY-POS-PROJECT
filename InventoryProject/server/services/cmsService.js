@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { supabase } from "../config/supabaseClient.js";
 
 export const ALLOWED_CMS_KEYS = new Set([
@@ -190,4 +191,30 @@ export const uploadCmsImageToStorage = async ({ fileName, mimeType, base64Data }
 
   const { data } = supabase.storage.from("cms-images").getPublicUrl(storagePath);
   return data?.publicUrl || null;
+};
+
+// Private bucket: returns the storage path only; use signPosProof() to view.
+export const uploadPosProof = async ({ fileName, mimeType, base64Data }) => {
+  const { resolvedMime, buffer } = validateCmsImageUpload({ fileName, mimeType, base64Data });
+  const ext = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" }[resolvedMime];
+  if (!ext) {
+    const err = new Error("Only PNG, JPEG or WebP ID photos are allowed.");
+    err.status = 400;
+    throw err;
+  }
+  const storagePath = `${Date.now()}_${crypto.randomUUID()}.${ext}`;
+  const { error } = await supabase.storage
+    .from("pos-proofs")
+    .upload(storagePath, buffer, { contentType: resolvedMime, upsert: false });
+  if (error) throw new Error(error.message || "Supabase storage upload failed.");
+  return storagePath;
+};
+
+export const signPosProof = async (path) => {
+  try {
+    const { data, error } = await supabase.storage.from("pos-proofs").createSignedUrl(path, 300);
+    return error ? null : data?.signedUrl || null;
+  } catch {
+    return null;
+  }
 };

@@ -72,7 +72,7 @@ const Dashboard = () => {
   useEffect(() => {
     getFeatureSwitches()
       .then((r) => setDisabledFeatures(r.disabled))
-      .catch(() => { /* server still enforces; fall back to nothing hidden */ })
+      .catch(() => { /* only some features are enforced server-side; on failure nothing is hidden client-side */ })
       .finally(() => setFeaturesReady(true));
   }, []);
 
@@ -237,10 +237,10 @@ const Dashboard = () => {
 
       case 'Forecasting':       return (
         <DemandForecasting
-          onOrderToPO={(queue) => {
+          onOrderToPO={isAuthorized('PurchaseOrders') ? (queue) => {
             setPoQueue(queue);
             handleTabChange('PurchaseOrders');
-          }}
+          } : undefined}
         />
       );
 
