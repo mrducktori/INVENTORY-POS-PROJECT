@@ -1,4 +1,5 @@
 import express from "express";
+import { requireFeature } from "../services/featureService.js";
 import * as posController from "../controllers/posController.js";
 import { requireAuth, requireRole } from "../middleware/authMiddleware.js";
 import { requirePermission } from "../middleware/permissionMiddleware.js";
@@ -9,6 +10,8 @@ const requireCafeRole = [requireRole("Owner", "Admin", "Staff", "Custom"), requi
 
 // Public route for the landing page visual menu
 router.get("/products", posController.getProducts);
+// Everything below is the POS app itself; /products above stays public for the landing menu.
+router.use(requireFeature("POS"));
 
 // Protected routes — only logged-in cafe staff/admins can access full POS catalog or process sales
 router.get("/catalog", requireAuth, requireCafeRole, posController.getPosCatalog);

@@ -2,6 +2,7 @@ import express from 'express';
 import { requireRole } from '../middleware/authMiddleware.js';
 import { requirePermission } from '../middleware/permissionMiddleware.js';
 import * as forecastService from '../services/forecastService.js';
+import { requireFeature } from '../services/featureService.js';
 
 const router = express.Router();
 router.use(requireRole('Owner', 'Admin', 'Staff', 'Custom'));
@@ -14,7 +15,7 @@ router.use(requirePermission('Dashboard', 'Forecasting', 'Reports'));
 export function invalidateAnalyticsCache() {}
 
 // One engine serves both the list and the product detail (services/forecastService.js).
-router.get('/forecast', async (req, res) => {
+router.get('/forecast', requireFeature('Forecasting'), async (req, res) => {
   try {
     res.json(await forecastService.getForecastOverview({ horizon: req.query.horizon }));
   } catch (err) {
@@ -23,7 +24,7 @@ router.get('/forecast', async (req, res) => {
 });
 
 // Re-run the end-of-day rollup + explanations now (e.g. after importing old sales).
-router.post('/forecast/refresh', requireRole('Owner', 'Admin'), async (req, res) => {
+router.post('/forecast/refresh', requireFeature('Forecasting'), requireRole('Owner', 'Admin'), async (req, res) => {
   try {
     await forecastService.ensureDailySummary({ force: true });
     res.json(await forecastService.generateNightlyInsights({ force: true }));

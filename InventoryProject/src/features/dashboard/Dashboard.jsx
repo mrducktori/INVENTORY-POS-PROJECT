@@ -1,7 +1,8 @@
 import React, { useState, useEffect, Suspense, lazy, useCallback, useMemo } from 'react';
 import { pingUserActivity } from '../../api/authApi';
 import { getCurrentUser } from '../../utils/authUtils';
-import { canAccess, getUserPermissions } from '../../utils/permissions';
+import { canAccess, getUserPermissions, setDisabledFeatures } from '../../utils/permissions';
+import { getFeatureSwitches } from '../../api/featuresApi';
 
 import Navbar from '../../components/Navbar';
 import DashboardOverview from './DashboardOverview';
@@ -33,6 +34,7 @@ const DemandForecasting = lazy(() => import('../analytics/DemandForecasting'));
 const Reports = lazy(() => import('../reports/Reports'));
 const CMSDashboard = lazy(() => import('../cms/CMSDashboard'));
 const SupplierPortal = lazy(() => import('../inventory/SupplierPortal'));
+const FeatureSwitches = lazy(() => import('../accounts/FeatureSwitches'));
 
 const SUBTAB_PARENTS = new Set(['POS', 'RawMaterialTracker', 'ManageProducts', 'AccountManager']);
 
@@ -65,6 +67,15 @@ const resolveInitialRoute = (user, defaultTab) => {
 };
 
 const Dashboard = () => {
+  // canAccess() reads the owner's feature switches, so load them before anything renders.
+  const [featuresReady, setFeaturesReady] = useState(false);
+  useEffect(() => {
+    getFeatureSwitches()
+      .then((r) => setDisabledFeatures(r.disabled))
+      .catch(() => { /* server still enforces; fall back to nothing hidden */ })
+      .finally(() => setFeaturesReady(true));
+  }, []);
+
   const user = useMemo(() => getCurrentUser() || {}, []);
   const getDefaultTab = useCallback(() => {
     if (user.role === 'Supplier') return 'SupplierPortal';
@@ -225,6 +236,7 @@ const Dashboard = () => {
       case 'CMSDashboard':      return <CMSDashboard />;
 
       case 'SupplierPortal':    return <SupplierPortal />;
+      case 'FeatureSwitches':   return <FeatureSwitches />;
 
       default:
         return (
@@ -238,6 +250,8 @@ const Dashboard = () => {
 
   const displayTab = effectiveTab || activeTab;
   const navActiveTab = effectiveSubTab ? `${displayTab}/${effectiveSubTab}` : displayTab;
+
+  if (!featuresReady) return <div className="w-full h-screen bg-[#f8fafc]" />;
 
   return (
     <div className="w-full h-screen bg-[#f8fafc] text-zinc-900 font-sans flex flex-col">

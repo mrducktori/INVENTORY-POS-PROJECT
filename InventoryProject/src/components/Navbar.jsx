@@ -5,7 +5,7 @@ import { useNotifications, EMPTY_LOW_STOCK } from '../features/dashboard/hooks/u
 import { getCmsMap } from '../api/cmsApi';
 import ThemeToggle from './ThemeToggle';
 import NotificationInbox from '../features/dashboard/components/NotificationInbox';
-import { PERMISSION_GROUPS, getUserPermissions, usesPagePermissions, getRoleLabel, canStocktake } from '../utils/permissions';
+import { PERMISSION_GROUPS, canAccess, getUserPermissions, usesPagePermissions, getRoleLabel, canStocktake } from '../utils/permissions';
 
 const MENU_CONFIG = {
   Supplier: [
@@ -66,6 +66,7 @@ const MENU_CONFIG = {
         { label: 'User Accounts', value: 'AccountManager' },
         { label: 'Manager Approval PINs', value: 'AccountManager/PINS' },
         { label: 'Staff Shift Logs', value: 'EmployeeTracker' },
+        { label: 'Feature Switches', value: 'FeatureSwitches' },
       ]
     },
     {
@@ -275,7 +276,11 @@ const Navbar = ({ activeTab, onTabChange }) => {
 
   const menuItems = usesPagePermissions(currentUser)
     ? buildPermissionMenu(currentUser)
-    : (MENU_CONFIG[userRole] || []);
+    : (MENU_CONFIG[userRole] || [])
+        .map((item) => (item.submenu
+          ? { ...item, submenu: item.submenu.filter((s) => canAccess(currentUser, s.value)) }
+          : item))
+        .filter((item) => !item.submenu || item.submenu.length > 0);
 
   const getExpandedGroup = () => {
     for (const item of menuItems) {

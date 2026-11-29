@@ -24,7 +24,8 @@ export const INTERNAL_CMS_KEYS = new Set([
   "manager_pins_store",
   "pos_sale_metadata_store",
   "category_prep_stations_map",
-  "pos_store_settings"
+  "pos_store_settings",
+  "disabled_features_store"
 ]);
 
 const isPublicCmsKey = (sectionKey) =>

@@ -35,6 +35,8 @@ import analyticsRoutes from './routes/analytics.js';
 import categorySettingsRoutes from './routes/categorySettings.js';
 import purchasingRoutes from './routes/purchasing.js';
 import cmsRoutes from './routes/cms.js';
+import featuresRoutes from './routes/features.js';
+import { requireFeature } from './services/featureService.js';
 import { requireAuth } from './middleware/authMiddleware.js';
 import { startEndOfDayJob } from './services/forecastService.js';
 import { generalLimiter, looseLimiter, createLimiter } from './middleware/rateLimiter.js';
@@ -124,7 +126,7 @@ app.use('/api/pos', looseLimiter, posRoutes); // pos.js applies its own auth for
 app.use('/api/inventory', requireAuth, inventoryRoutes);
 app.use('/api/recipes', requireAuth, recipesRoutes);
 app.use('/api/requests', requireAuth, createLimiter, requestsRoutes);
-app.use('/api/wastage', requireAuth, createLimiter, wastageRoutes);
+app.use('/api/wastage', requireAuth, requireFeature('ReportWastage'), createLimiter, wastageRoutes);
 app.use('/api/dashboard', requireAuth, dashboardRoutes);
 app.use('/api/audit', requireAuth, auditRoutes);
 app.use('/api/sales', requireAuth, salesRoutes);
@@ -132,10 +134,11 @@ app.use('/api/users', usersRoutes); // users.js applies its own granular per-rou
 app.use('/api/products', requireAuth, productsRoutes);
 app.use('/api/analytics', requireAuth, analyticsRoutes);
 app.use('/api/categories/settings', requireAuth, categorySettingsRoutes);
-app.use('/api/purchasing', requireAuth, purchasingRoutes);
-app.use('/api/purchase-orders', requireAuth, purchasingRoutes);
-app.use('/purchase-orders', generalLimiter, requireAuth, purchasingRoutes);
+app.use('/api/purchasing', requireAuth, requireFeature('PurchaseOrders'), purchasingRoutes);
+app.use('/api/purchase-orders', requireAuth, requireFeature('PurchaseOrders'), purchasingRoutes);
+app.use('/purchase-orders', generalLimiter, requireAuth, requireFeature('PurchaseOrders'), purchasingRoutes);
 app.use('/api/cms', looseLimiter, cmsRoutes);
+app.use('/api/features', requireAuth, featuresRoutes);
 
 // Catch unmatched /api/* requests so API clients always receive clean JSON 404
 app.use('/api', (req, res) => {

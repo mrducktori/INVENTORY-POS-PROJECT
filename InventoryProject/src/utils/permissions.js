@@ -67,7 +67,14 @@ export const STAFF_DEFAULT_PERMISSIONS = [
 ];
 
 // Tabs that are never grantable through page permissions
-const OWNER_ONLY_TABS = ['TransactionLogs'];
+const OWNER_ONLY_TABS = ['TransactionLogs', 'FeatureSwitches'];
+
+// Features the owner has switched off (loaded once at dashboard start from /api/features).
+// Off means off for every role, owner included: canAccess() fails, so the route, menu,
+// quick actions and notifications all drop it. The server enforces the same list on its API.
+let disabledFeatures = new Set();
+export const setDisabledFeatures = (keys) => { disabledFeatures = new Set(keys || []); };
+export const isFeatureDisabled = (key) => disabledFeatures.has(key);
 
 /** True for accounts whose access is driven by a permission list. */
 export const usesPagePermissions = (user) =>
@@ -77,9 +84,9 @@ export const usesPagePermissions = (user) =>
 export const getUserPermissions = (user) => {
   if (!usesPagePermissions(user)) return [];
   if (Array.isArray(user.permissions) && user.permissions.length > 0) {
-    return user.permissions.filter((p) => ALL_PERMISSION_KEYS.includes(p));
+    return user.permissions.filter((p) => ALL_PERMISSION_KEYS.includes(p) && !disabledFeatures.has(p));
   }
-  return user.role === 'Staff' ? STAFF_DEFAULT_PERMISSIONS : [];
+  return user.role === 'Staff' ? STAFF_DEFAULT_PERMISSIONS.filter((p) => !disabledFeatures.has(p)) : [];
 };
 
 /** Whether the user may open the given Dashboard tab (supports base/sub routes like POS/KDS). */
@@ -88,6 +95,7 @@ export const canAccess = (user, tab) => {
   const [baseTab, subTab] = String(tab || '').split('/');
   if (!baseTab) return false;
   if (OWNER_ONLY_TABS.includes(baseTab)) return user.role === 'Owner';
+  if (disabledFeatures.has(baseTab)) return false;
   if (baseTab === 'POS' && subTab === 'SETUP') {
     return user.role === 'Owner' || user.role === 'Admin';
   }
