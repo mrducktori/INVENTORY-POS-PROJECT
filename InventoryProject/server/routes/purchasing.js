@@ -10,12 +10,12 @@ const requirePoFeature = requireFeature("PurchaseOrders");
 
 router.get("/suppliers", requireAuth, requireCafeRole, purchasingController.getSuppliers);
 router.get("/price-updates", requireAuth, requireCafeRole, purchasingController.getSupplierPriceUpdates);
-router.post("/suppliers", requireAuth, requireCafeRole, requirePermission("ManageSuppliers"), purchasingController.createSupplier);
-router.post("/suppliers/:id/acknowledge-prices", requireAuth, requireRole("Owner", "Admin", "Custom"), requirePermission("ManageSuppliers"), purchasingController.acknowledgeSupplierPriceUpdates);
-router.put("/suppliers/:id", requireAuth, requireCafeRole, requirePermission("ManageSuppliers"), purchasingController.updateSupplier);
-router.put("/suppliers/:id/archive", requireAuth, requireRole("Owner", "Admin", "Custom"), requirePermission("ManageSuppliers"), purchasingController.archiveSupplier);
-router.put("/suppliers/:id/restore", requireAuth, requireRole("Owner", "Admin", "Custom"), requirePermission("ManageSuppliers"), purchasingController.restoreSupplier);
-router.delete("/suppliers/:id", requireAuth, requireRole("Admin", "Owner"), purchasingController.deleteSupplier);
+router.post("/suppliers", requireAuth, requireCafeRole, requireFeature("ManageSuppliers"), requirePermission("ManageSuppliers"), purchasingController.createSupplier);
+router.post("/suppliers/:id/acknowledge-prices", requireAuth, requireRole("Owner", "Admin", "Custom"), requireFeature("ManageSuppliers"), requirePermission("ManageSuppliers"), purchasingController.acknowledgeSupplierPriceUpdates);
+router.put("/suppliers/:id", requireAuth, requireCafeRole, requireFeature("ManageSuppliers"), requirePermission("ManageSuppliers"), purchasingController.updateSupplier);
+router.put("/suppliers/:id/archive", requireAuth, requireRole("Owner", "Admin", "Custom"), requireFeature("ManageSuppliers"), requirePermission("ManageSuppliers"), purchasingController.archiveSupplier);
+router.put("/suppliers/:id/restore", requireAuth, requireRole("Owner", "Admin", "Custom"), requireFeature("ManageSuppliers"), requirePermission("ManageSuppliers"), purchasingController.restoreSupplier);
+router.delete("/suppliers/:id", requireAuth, requireRole("Admin", "Owner"), requireFeature("ManageSuppliers"), purchasingController.deleteSupplier);
 
 router.get("/", requireAuth, requireCafeRole, requirePoFeature, purchasingController.getPurchaseOrders);
 router.post("/", requireAuth, requireCafeRole, requirePoFeature, requirePermission("PurchaseOrders", "Forecasting"), purchasingController.createPurchaseOrder);

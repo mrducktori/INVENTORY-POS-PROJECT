@@ -4,6 +4,7 @@ import { logAudit } from "../utils/auditHelper.js";
 import { requireRole } from "../middleware/authMiddleware.js";
 import { requirePermission } from "../middleware/permissionMiddleware.js";
 import { invalidateAnalyticsCache } from "./analytics.js";
+import { requireFeature } from "../services/featureService.js";
 
 const router = express.Router();
 
@@ -58,7 +59,7 @@ const writeCategoryStationsMap = async (map) => {
 };
 
 // Writes need the edit permission; 'Products' only lets a user view the page.
-const requireCategoryWriteAccess = requirePermission('ManageProducts');
+const requireCategoryWriteAccess = [requireFeature('ManageProducts'), requirePermission('ManageProducts')];
 
 const normalizeCategoryName = (raw) =>
   String(raw || '').trim().replace(/\s+/g, ' ').toUpperCase();

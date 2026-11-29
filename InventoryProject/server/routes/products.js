@@ -9,6 +9,7 @@ import { requireRole } from "../middleware/authMiddleware.js";
 import { requirePermission } from "../middleware/permissionMiddleware.js";
 import { getArchiveTimestampsMap, getDaysSinceArchived, invalidateArchiveMap } from "../utils/archiveHelper.js";
 import { adjustProductStock } from "../services/posService.js";
+import { requireFeature } from "../services/featureService.js";
 
 const router = express.Router();
 router.use(requireRole('Owner', 'Admin', 'Staff', 'Custom'));
@@ -298,7 +299,7 @@ const mutateProductWithColumnFallback = async (execFn, payload) => {
   return res;
 };
 
-router.post('/', requirePermission('ManageProducts'), async (req, res) => {
+router.post('/', requireFeature('ManageProducts'), requirePermission('ManageProducts'), async (req, res) => {
   try {
     const { track_stock, force_create } = req.body;
     const validated = validateProductInput(req.body);
@@ -401,7 +402,7 @@ router.post('/', requirePermission('ManageProducts'), async (req, res) => {
 
 // stock_quantity is excluded: stock changes only via POST /:id/receive (add) or the POS/wastage
 // flow (subtract).
-router.put('/:id', requirePermission('ManageProducts'), async (req, res) => {
+router.put('/:id', requireFeature('ManageProducts'), requirePermission('ManageProducts'), async (req, res) => {
   try {
     const { track_stock, force_update } = req.body;
     const validated = validateProductInput(req.body, { isUpdate: true });
@@ -471,7 +472,7 @@ router.put('/:id', requirePermission('ManageProducts'), async (req, res) => {
   }
 });
 
-router.put('/:id/archive', requirePermission('ManageProducts'), async (req, res) => {
+router.put('/:id/archive', requireFeature('ManageProducts'), requirePermission('ManageProducts'), async (req, res) => {
   try {
     const { data, error } = await supabase
       .from('products')
@@ -495,7 +496,7 @@ router.put('/:id/archive', requirePermission('ManageProducts'), async (req, res)
   }
 });
 
-router.put('/:id/restore', requirePermission('ManageProducts'), async (req, res) => {
+router.put('/:id/restore', requireFeature('ManageProducts'), requirePermission('ManageProducts'), async (req, res) => {
   try {
     const { data, error } = await supabase
       .from('products')
@@ -520,7 +521,7 @@ router.put('/:id/restore', requirePermission('ManageProducts'), async (req, res)
 });
 
 // Permanently delete archived product (Owner/Admin only, >= 30 days archived, 0 sales)
-router.delete('/:id', requireRole('Owner', 'Admin'), async (req, res) => {
+router.delete('/:id', requireFeature('ManageProducts'), requireRole('Owner', 'Admin'), async (req, res) => {
   try {
     const { id } = req.params;
 
@@ -588,7 +589,7 @@ router.delete('/:id', requireRole('Owner', 'Admin'), async (req, res) => {
 });
 
 // Adds stock directly (direct stock tracking); quantity must be positive and within bounds.
-router.post('/:id/receive', requirePermission('ManageProducts', 'ProductStockTracker', 'StockReceived'), async (req, res) => {
+router.post('/:id/receive', requireFeature('ManageProducts', 'ProductStockTracker', 'StockReceived'), requirePermission('ManageProducts', 'ProductStockTracker', 'StockReceived'), async (req, res) => {
   try {
     const { quantity } = req.body;
     const productId = req.params.id;

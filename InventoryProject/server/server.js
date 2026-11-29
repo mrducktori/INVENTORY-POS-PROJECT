@@ -36,7 +36,6 @@ import categorySettingsRoutes from './routes/categorySettings.js';
 import purchasingRoutes from './routes/purchasing.js';
 import cmsRoutes from './routes/cms.js';
 import featuresRoutes from './routes/features.js';
-import { requireFeature } from './services/featureService.js';
 import { requireAuth } from './middleware/authMiddleware.js';
 import { startEndOfDayJob } from './services/forecastService.js';
 import { generalLimiter, looseLimiter, createLimiter } from './middleware/rateLimiter.js';

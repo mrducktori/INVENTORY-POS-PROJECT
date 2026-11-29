@@ -64,10 +64,12 @@ export const setDisabledFeatures = async (keys) => {
 };
 
 /** Blocks the route with 403 while the owner has the feature switched off. */
-export const requireFeature = (key) => async (req, res, next) => {
+export const requireFeature = (...keys) => async (req, res, next) => {
   try {
-    if (!(await getDisabledFeatures()).includes(key)) return next();
-    return res.status(403).json({ error: "This feature has been turned off by the owner.", featureDisabled: key });
+    const off = await getDisabledFeatures();
+    // Shared routes list several keys and stay open while any one of them is on.
+    if (keys.some((k) => !off.includes(k))) return next();
+    return res.status(403).json({ error: "This feature has been turned off by the owner.", featureDisabled: keys.join(",") });
   } catch (err) {
     return next(err);
   }

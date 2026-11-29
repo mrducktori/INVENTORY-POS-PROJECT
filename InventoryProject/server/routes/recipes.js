@@ -4,12 +4,13 @@ import { logAudit } from "../utils/auditHelper.js";
 import { invalidateAnalyticsCache } from "./analytics.js";
 import { requireRole } from "../middleware/authMiddleware.js";
 import { requirePermission } from "../middleware/permissionMiddleware.js";
+import { requireFeature } from "../services/featureService.js";
 
 const router = express.Router();
 router.use(requireRole("Owner", "Admin", "Staff", "Custom"));
 
 // Writes need the edit permission; 'Products' only lets a user view the page.
-const requireRecipeWriteAccess = requirePermission("ManageProducts");
+const requireRecipeWriteAccess = [requireFeature("ManageProducts"), requirePermission("ManageProducts")];
 
 router.get("/", async (req, res) => {
   try {
