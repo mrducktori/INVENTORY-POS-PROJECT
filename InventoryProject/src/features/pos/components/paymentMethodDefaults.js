@@ -25,3 +25,34 @@ export const validateReference = (pm, value) => {
   if (v.length < pm.ref_min || v.length > pm.ref_max) return `${pm.label} reference must be ${len} ${pm.ref_numeric ? 'digits' : 'characters'}.`;
   return '';
 };
+
+export const validateBeneficiaryFullName = (raw) => {
+  const clean = String(raw || '').trim().replace(/\s+/g, ' ');
+  if (!clean || clean.length < 5 || clean.length > 100) {
+    return 'Enter full name (first and last name, 5-100 characters).';
+  }
+  if (!/^[\p{L}\s.'-]+$/u.test(clean)) {
+    return 'Full name must use letters only.';
+  }
+  const parts = clean.split(' ');
+  const letters = clean.replace(/[^\p{L}]/gu, '').toLowerCase();
+  if (parts.length < 2 || !parts.every((p) => /\p{L}/u.test(p)) || letters.length < 4 || new Set(letters).size < 2 || parts.some((p) => /(.)\1{3,}/iu.test(p) || (/^(.)\1{2,}$/iu.test(p) && !/^[ivx]+$/i.test(p)))) {
+    return 'Enter first and last name.';
+  }
+  return '';
+};
+
+export const validateBeneficiaryIdNumber = (raw, label = 'Discount') => {
+  const clean = String(raw || '').trim().replace(/\s+/g, ' ');
+  if (!clean || clean.length < 4 || clean.length > 25) {
+    return `${label} ID # must be 4-25 characters.`;
+  }
+  if (!/^[A-Za-z0-9][A-Za-z0-9\-\s/]*[A-Za-z0-9]$/.test(clean)) {
+    return `${label} ID # may only use letters, numbers, spaces, hyphens, or slashes.`;
+  }
+  const alnum = clean.replace(/[^A-Za-z0-9]/g, '');
+  if (alnum.length < 4 || !/\d/.test(alnum) || new Set(alnum.toUpperCase()).size < 2) {
+    return `Enter a valid ${label} ID # (with digits, not repeated characters).`;
+  }
+  return '';
+};

@@ -193,6 +193,31 @@ export const uploadCmsImageToStorage = async ({ fileName, mimeType, base64Data }
   return data?.publicUrl || null;
 };
 
+let posProofsBucketReady = false;
+
+const isBucketMissingError = (err) => {
+  const msg = String(err?.message || "").toLowerCase();
+  return msg.includes("bucket not found") || msg.includes("does not exist");
+};
+
+const ensurePosProofsBucket = async () => {
+  if (posProofsBucketReady) return;
+  const { data: existing, error: getErr } = await supabase.storage.getBucket("pos-proofs");
+  if (!getErr && existing) {
+    posProofsBucketReady = true;
+    return;
+  }
+  const { error: createErr } = await supabase.storage.createBucket("pos-proofs", {
+    public: false,
+    fileSizeLimit: 8 * 1024 * 1024,
+    allowedMimeTypes: ["image/png", "image/jpeg", "image/webp"]
+  });
+  if (createErr && !String(createErr.message || "").toLowerCase().includes("already exists")) {
+    throw new Error(createErr.message || "Failed to initialize private pos-proofs bucket.");
+  }
+  posProofsBucketReady = true;
+};
+
 // Private bucket: returns the storage path only; use signPosProof() to view.
 export const uploadPosProof = async ({ fileName, mimeType, base64Data }) => {
   const { resolvedMime, buffer } = validateCmsImageUpload({ fileName, mimeType, base64Data });
@@ -202,10 +227,18 @@ export const uploadPosProof = async ({ fileName, mimeType, base64Data }) => {
     err.status = 400;
     throw err;
   }
+  await ensurePosProofsBucket();
   const storagePath = `${Date.now()}_${crypto.randomUUID()}.${ext}`;
-  const { error } = await supabase.storage
+  let { error } = await supabase.storage
     .from("pos-proofs")
     .upload(storagePath, buffer, { contentType: resolvedMime, upsert: false });
+  if (error && isBucketMissingError(error)) {
+    posProofsBucketReady = false;
+    await ensurePosProofsBucket();
+    ({ error } = await supabase.storage
+      .from("pos-proofs")
+      .upload(storagePath, buffer, { contentType: resolvedMime, upsert: false }));
+  }
   if (error) throw new Error(error.message || "Supabase storage upload failed.");
   return storagePath;
 };

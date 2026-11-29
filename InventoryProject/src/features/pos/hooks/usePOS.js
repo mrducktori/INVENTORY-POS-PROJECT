@@ -1084,19 +1084,22 @@ export const usePOS = () => {
 
     void fetchCatalog({ silent: true });
     const createdSale = res?.sale || res || {};
-    const resolvedDiscountDetails =
-      createdSale.discount_details ||
-      (resolvedDiscountType && resolvedDiscountType !== "NONE"
-        ? {
-            discount_type: resolvedDiscountType,
-            discount_label: discountLabel,
-            label: discountLabel,
-            customer_name: paymentData.customerName || null,
-            discount_id_number: paymentData.discountIdNumber || null,
-            id_photo_url: paymentData.discountIdPhotoPreview || null,
-            promo_code: paymentData.promoCode || null
-          }
-        : null);
+    const resolvedDiscountDetails = createdSale.discount_details
+      ? {
+          ...createdSale.discount_details,
+          id_photo_url: createdSale.discount_details.id_photo_url || paymentData.discountIdPhotoPreview || null
+        }
+      : (resolvedDiscountType && resolvedDiscountType !== "NONE"
+          ? {
+              discount_type: resolvedDiscountType,
+              discount_label: discountLabel,
+              label: discountLabel,
+              customer_name: paymentData.customerName || null,
+              discount_id_number: paymentData.discountIdNumber || null,
+              id_photo_url: paymentData.discountIdPhotoPreview || null,
+              promo_code: paymentData.promoCode || null
+            }
+          : null);
 
     const immediateReceipt = {
       id: createdSale.id || `LOCAL-${Date.now()}`,

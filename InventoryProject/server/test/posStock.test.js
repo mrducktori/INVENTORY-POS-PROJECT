@@ -139,6 +139,32 @@ test("Senior/PWD discounts require customer name, ID number, and safe ID photo U
   assert.equal(valid.discount_details.id_photo_path, goodPath);
   assert.equal(valid.discount_details.customer_name, "Maria Santos");
   assert.equal(valid.discount_details.discount_id_number, "SC-12345");
+
+  // Single-word name, digits in name, repeated-character IDs, or non-digit IDs must be rejected.
+  for (const badName of ["YES", "Maria", "123 456", "aaa bbb", "a".repeat(101)]) {
+    assert.throws(
+      () => ops.validateAndComputeDiscount({ subtotal: 224, discount_type: "SENIOR", customer_name: badName, discount_id_number: "OSCA-1234", discount_id_photo_url: goodPath }),
+      { status: 400 }
+    );
+  }
+  for (const badId of ["88888888888888888888888", "000000", "TEST", "123", "A".repeat(26)]) {
+    assert.throws(
+      () => ops.validateAndComputeDiscount({ subtotal: 224, discount_type: "SENIOR", customer_name: "Maria Santos", discount_id_number: badId, discount_id_photo_url: goodPath }),
+      { status: 400 }
+    );
+  }
+  const ncdaPwd = ops.validateAndComputeDiscount({
+    subtotal: 224,
+    discount_type: "PWD",
+    customer_name: "Ma. Elena O'Connor",
+    discount_id_number: "13-7404-000-0123456",
+    discount_id_photo_url: goodPath
+  });
+  for (const okName of ["Jose Rizal III", "Maria Aaron", "Juan Dela Cruz"]) {
+    assert.doesNotThrow(() => ops.validateBeneficiaryFullName(okName));
+  }
+  assert.equal(ncdaPwd.discount_details.customer_name, "Ma. Elena O'Connor");
+  assert.equal(ncdaPwd.discount_details.discount_id_number, "13-7404-000-0123456");
 });
 
 test("validateAndNormalizePayments: CARD/MAYA/QRPH rejected while disabled (defaults)", () => {

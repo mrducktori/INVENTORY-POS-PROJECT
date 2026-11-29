@@ -7,7 +7,12 @@ import {
 } from '../../../api/posApi';
 import { round2 } from '../../../utils/money';
 import { useFocusTrap } from '../../../components/shared/useFocusTrap';
-import { resolvePaymentMethods, validateReference } from './paymentMethodDefaults';
+import {
+  resolvePaymentMethods,
+  validateReference,
+  validateBeneficiaryFullName,
+  validateBeneficiaryIdNumber
+} from './paymentMethodDefaults';
 import { canUseFeature, useFeatureStore } from '../../../utils/permissions';
 
 const DEFAULT_DISCOUNT_TYPES = [
@@ -397,12 +402,14 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
     }
 
     if (selectedDiscountOption?.requires_id) {
-      if (customerName.trim().length < 2) {
-        setError(`Customer full name is required for ${selectedDiscountOption.label} discounts.`);
+      const nameErr = validateBeneficiaryFullName(customerName);
+      if (nameErr) {
+        setError(nameErr);
         return;
       }
-      if (discountIdNumber.trim().length < 3) {
-        setError(`${selectedDiscountOption.label} ID number (at least 3 characters) is required.`);
+      const idErr = validateBeneficiaryIdNumber(discountIdNumber, selectedDiscountOption.label);
+      if (idErr) {
+        setError(idErr);
         return;
       }
       if (!discountIdPhotoUrl) {
@@ -556,12 +563,6 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
 
         <form onSubmit={handleSubmit} className="flex flex-col overflow-hidden min-h-0 flex-1">
           <div className="p-6 overflow-y-auto space-y-5 flex-1">
-            {error && (
-              <div role="alert" aria-live="assertive" className="p-3 bg-red-50 text-red-800 border border-red-200 rounded-lg text-sm font-bold shadow-sm">
-                {error}
-              </div>
-            )}
-
             <div className="p-4 bg-gray-50 rounded-xl border border-gray-200/80 flex flex-col gap-1.5">
               {discountAmount > 0 && (
                 <>
@@ -624,11 +625,16 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
                         type="text"
                         maxLength={100}
                         required
-                        placeholder="Full name on ID"
+                        placeholder="First & Last Name on ID"
                         value={customerName}
                         onChange={(e) => setCustomerName(e.target.value)}
                         className="px-3 py-1.5 text-xs font-semibold bg-white border border-zinc-300 rounded-lg focus:outline-none focus:border-zinc-900"
                       />
+                      {customerName.trim() && validateBeneficiaryFullName(customerName) && (
+                        <span className="text-[11px] font-semibold text-rose-600">
+                          {validateBeneficiaryFullName(customerName)}
+                        </span>
+                      )}
                     </div>
                     <div className="flex flex-col gap-1">
                       <label className="text-[11px] font-bold text-zinc-700 uppercase">
@@ -636,13 +642,18 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
                       </label>
                       <input
                         type="text"
-                        maxLength={40}
+                        maxLength={25}
                         required
-                        placeholder="ID Number"
+                        placeholder="e.g. OSCA-2024-0012"
                         value={discountIdNumber}
                         onChange={(e) => setDiscountIdNumber(e.target.value)}
                         className="px-3 py-1.5 text-xs font-semibold bg-white border border-zinc-300 rounded-lg focus:outline-none focus:border-zinc-900"
                       />
+                      {discountIdNumber.trim() && validateBeneficiaryIdNumber(discountIdNumber, selectedDiscountOption.label) && (
+                        <span className="text-[11px] font-semibold text-rose-600">
+                          {validateBeneficiaryIdNumber(discountIdNumber, selectedDiscountOption.label)}
+                        </span>
+                      )}
                     </div>
                   </div>
                   <div className="flex flex-col gap-1.5 pt-1 border-t border-zinc-200/80">
@@ -946,7 +957,7 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
                   <input
                     type="text"
                     inputMode={activeWalletConfig.ref_numeric ? 'numeric' : undefined}
-                    maxLength={activeWalletConfig.ref_max}
+                    maxLength={activeWalletConfig.ref_numeric ? Math.max(activeWalletConfig.ref_max + 20, 60) : activeWalletConfig.ref_max}
                     autoFocus
                     placeholder={
                       activeWalletConfig.requires_reference
@@ -1043,7 +1054,7 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
                             <input
                               type="text"
                               inputMode={cfg?.ref_numeric ? 'numeric' : undefined}
-                              maxLength={cfg?.ref_max || 60}
+                              maxLength={cfg?.ref_numeric ? Math.max((cfg?.ref_max || 13) + 20, 60) : (cfg?.ref_max || 60)}
                               placeholder={cfg?.requires_reference ? `Ref # (${cfg.ref_min === cfg.ref_max ? cfg.ref_min : `${cfg.ref_min}-${cfg.ref_max}`}${cfg.ref_numeric ? ' digits' : ' chars'})` : 'Ref # (optional)'}
                               value={leg.reference_number}
                               onChange={(e) => handleSplitLegChange(idx, 'reference_number', cfg?.ref_numeric ? e.target.value.replace(/\D/g, '') : e.target.value)}
@@ -1108,6 +1119,12 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
               </div>
             )}
           </div>
+
+          {error && (
+            <div role="alert" aria-live="assertive" className="mx-6 mb-3 p-3 bg-red-50 text-red-800 border border-red-200 rounded-lg text-xs sm:text-sm font-bold shadow-xs shrink-0">
+              {error}
+            </div>
+          )}
 
           <div className="flex gap-3 px-6 py-4 bg-gray-50 border-t border-gray-100 shrink-0">
             <button

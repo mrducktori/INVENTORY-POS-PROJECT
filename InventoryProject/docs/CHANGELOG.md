@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Owner Payment Method Controls, Sub-Feature Switches, Hardening & Review Fixes - 2026-11-30]
+- **Owner-Configurable Payment Methods (`server/services/posOperationsService.js`, `PosSettingsModal.jsx`, `PaymentModal.jsx`, `paymentMethodDefaults.js`, `PosShiftReadingSection.jsx`, `useSalesReceiptJournal.js`, `receiptPrint.js`)**:
+  - Replaced hardcoded checkout channels with Owner-managed `payment_methods` (`CASH` locked on; `GCASH` on by default; `MAYA`, `QRPH`, `CARD` off by default), per-method reference validation rules, `allow_split`, and `max_split_legs` cap; removed legacy `/payment-intent` and fixed shift drawer math for unknown methods.
+  - Fixed GCash numeric `maxLength` truncation on spaced receipt-number pastes (`PaymentModal.jsx`), merged `discountIdPhotoPreview` into immediate post-checkout receipts (`usePOS.js`), and removed duplicated Maya/Card/QRPH rows in printed shift X/Z receipts (`receiptPrint.js`).
+- **Role-Based Feature Hiding & Sub-Feature Switches (`server/services/featureService.js`, `routes/`, `FeatureSwitches.jsx`, `permissions.js`, `Dashboard.jsx`, `Navbar.jsx`, `ReceivePOModal.jsx`, `docs/database/phase12_drop_nav_prefs.sql`)**:
+  - Added server-enforced feature switches across write/feature endpoints plus 11 granular sub-feature keys (`POS.KDS`, `POS.Voids`, `POS.Shifts`, `POS.ExtraSupplies`, `POS.Promos`, `POS.CustomDiscount`, `POS.GCashOCR`, `Inventory.Stocktake`, `Inventory.DocumentOCR`, `Forecasting.SpecialDates`, `ManageProducts.Categories`), fail-closed `Retry` handling, and Owner-configured per-role menu hiding (replacing per-user nav prefs).
+  - Gated `<OcrScannerPanel>` in `ReceivePOModal.jsx` behind `Inventory.DocumentOCR` and aligned `Navbar.jsx` labels (`Void Sales`, `POS Store Setup`).
+- **POS Idempotency, Private Proof Storage & Audit Hardening (`server/config/supabaseClient.js`, `cmsService.js`, `posOperationsService.js`, `purchasingService.js`, `sales.js`, `usePOS.js`, `PaymentModal.jsx`, `paymentMethodDefaults.js`)**:
+  - Dropped anon-key fallback in `supabaseClient.js`, moved Senior/PWD ID photos to private `pos-proofs` storage with automatic private bucket initialization (`ensurePosProofsBucket`), signed URLs (`signPosProof`), and `isValidProofPath` checks, stabilized checkout idempotency signatures, rejected duplicate non-voided e-wallet references, and added store-wide PO expiry locking.
+  - Enforced realistic full-name (first + last name, letters only) and discount ID # validation (4–25 chars with digits, rejecting repeated single characters) on both client and server, and pinned `PaymentModal.jsx` error banners above the action footer so errors stay visible when scrolled.
+
 ## [Defense Revisions, Sequential PO Queue, POS OCR/Void & Security Hardening - 2026-11-30]
 - **Security & Feature Switches (`server/routes/auth.js`, `products.js`, `users.js`, `pos.js`, `purchasing.js`, `wastage.js`, `posOperationsService.js`, `docs/database/phase8_rls_lockdown.sql`, `Dashboard.jsx`, `Navbar.jsx`)**:
   - Stripped `pin_hash` from `/login`, validated `image_url` protocols cleanly, locked statutory POS settings updates under store locks for Owners, hardened Manager PIN scoping and `Owner` promotion guards, fixed split-cash change accounting, and enabled RLS on `public.requests` and `public.employee_shifts`.

@@ -616,9 +616,6 @@ export const printShiftReading = (reading, shift = null, options = {}) => {
         .filter(([, v]) => Number(v || 0) !== 0)
         .map(([label, v]) => `<div class="coftea-summary-row"><span>${label}</span><span>${formatCurrency(v)}</span></div>`)
         .join('')}
-      <div class="coftea-summary-row"><span>Maya Sales</span><span>${formatCurrency(reading.maya_sales)}</span></div>
-      <div class="coftea-summary-row"><span>Card Sales</span><span>${formatCurrency(reading.card_sales)}</span></div>
-      <div class="coftea-summary-row"><span>QRPH Sales</span><span>${formatCurrency(reading.qrph_sales)}</span></div>
       <div class="coftea-summary-row"><span>Discounts</span><span>-${formatCurrency(reading.total_discounts)}</span></div>
       <div class="coftea-summary-row"><span>Voided (${escapeHtml(reading.voided_count || 0)})</span><span>${formatCurrency(reading.voided_amount)}</span></div>
       <div class="coftea-dashed-divider"></div>

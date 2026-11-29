@@ -17,9 +17,9 @@ const MENU_CONFIG = {
       submenu: [
         { label: 'Cashier Register', value: 'POS' },
         { label: 'Order Queue / KDS', value: 'POS/KDS' },
-        { label: 'Void & Refund', value: 'POS/VOIDS' },
+        { label: 'Void Sales', value: 'POS/VOIDS' },
         { label: 'Shift X / Z Reading', value: 'POS/SHIFTS' },
-        { label: 'Promos & QR Setup', value: 'POS/SETUP' },
+        { label: 'POS Store Setup', value: 'POS/SETUP' },
       ]
     },
     {
@@ -120,7 +120,7 @@ const EXPANDED_PAGE_LINKS = {
   POS: [
     { label: 'Cashier Register', value: 'POS' },
     { label: 'Order Queue / KDS', value: 'POS/KDS' },
-    { label: 'Void & Refund', value: 'POS/VOIDS' },
+    { label: 'Void Sales', value: 'POS/VOIDS' },
     { label: 'Shift X / Z Reading', value: 'POS/SHIFTS' },
   ],
   ManageProducts: [

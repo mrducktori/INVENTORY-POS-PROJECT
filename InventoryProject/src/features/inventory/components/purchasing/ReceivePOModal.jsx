@@ -6,6 +6,7 @@ import { formatDisplayDate, getManilaDateOnly, addDaysManila } from '../../../..
 import { INPUT_LIMITS } from '../../../../utils/validationUtils';
 import { useEscapeGuard } from '../../../../components/shared/useEscapeGuard';
 import UnsavedNotice from '../../../../components/shared/UnsavedNotice';
+import { canUseFeature } from '../../../../utils/permissions';
 
 const ReceivePOModal = ({ po, onClose, onSubmit }) => {
   const [initialItems] = useState(() => {
@@ -204,12 +205,14 @@ const ReceivePOModal = ({ po, onClose, onSubmit }) => {
         {!isReviewStep ? (
           <form onSubmit={handleProceedToReview} className="flex flex-col overflow-hidden min-h-0 flex-1">
             <div className="p-6 overflow-y-auto flex-1 flex flex-col gap-4">
-              <OcrScannerPanel
-                compact
-                ingredients={poIngredients}
-                scanMode="PO_RECEIPT"
-                onApplyItems={handleApplyOcrToPo}
-              />
+              {canUseFeature('Inventory.DocumentOCR') && (
+                <OcrScannerPanel
+                  compact
+                  ingredients={poIngredients}
+                  scanMode="PO_RECEIPT"
+                  onApplyItems={handleApplyOcrToPo}
+                />
+              )}
 
               {ocrFeedback && (
                 <div className="px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-800">
