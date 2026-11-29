@@ -23,17 +23,17 @@ router.use(requireAuth, requireFeature("POS"));
 // Protected routes — only logged-in cafe staff/admins can access full POS catalog or process sales
 router.get("/catalog", requireCafeRole, posController.getPosCatalog);
 router.post("/sale", requireCafeRole, posController.createSale);
-router.post("/payment-intent", requireCafeRole, posController.createPaymentIntent);
-router.post("/ocr-gcash", createLimiter, requireCafeRole, posController.scanGcashReceipt);
+router.post("/ocr-gcash", requireFeature("POS.GCashOCR"), createLimiter, requireCafeRole, posController.scanGcashReceipt);
 router.post("/upload-proof", createLimiter, requireCafeRole, posController.uploadPosProofImage);
 
 router.get("/settings", requireCafeRole, posController.getPosSettings);
 router.put("/settings", requireRole("Owner", "Admin"), posController.updatePosSettings);
 
 // Void / Return / Refund
-router.post("/sales/:id/void", requireCafeRole, posController.voidOrRefundSale);
+router.post("/sales/:id/void", requireFeature("POS.Voids"), requireCafeRole, posController.voidOrRefundSale);
 
 // Shift Management (X-Reading & Z-Reading)
+router.use("/shifts", requireFeature("POS.Shifts"));
 router.get("/shifts/current", requireAuth, requireCafeRole, posController.getCurrentShift);
 router.post("/shifts/open", requireAuth, requireCafeRole, posController.openShift);
 router.get("/shifts/x-reading", requireAuth, requireCafeRole, posController.getXReading);
@@ -41,10 +41,12 @@ router.post("/shifts/close-z", requireAuth, requireCafeRole, posController.close
 router.get("/shifts/history", requireAuth, requireCafeRole, posController.getShiftHistory);
 
 // Extra supplies (e.g. replacement straw): stock-only, not part of a sale
+router.use("/extra-supplies", requireFeature("POS.ExtraSupplies"));
 router.get("/extra-supplies", requireAuth, requireCafeRole, posController.getExtraSupplies);
 router.post("/extra-supplies/use", requireAuth, requireCafeRole, posController.useExtraSupply);
 
 // Kitchen / Barista Display System (KDS)
+router.use("/kds", requireFeature("POS.KDS"));
 router.get("/kds", requireAuth, requireCafeRole, posController.getKdsQueue);
 router.put("/kds/:id/status", requireAuth, requireCafeRole, posController.updateKdsTicketStatus);
 router.patch("/kds/:id/status", requireAuth, requireCafeRole, posController.updateKdsTicketStatus);

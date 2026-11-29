@@ -141,7 +141,7 @@ test("Senior/PWD discounts require customer name, ID number, and safe ID photo U
   assert.equal(valid.discount_details.discount_id_number, "SC-12345");
 });
 
-test("validateAndNormalizePayments: restricts methods to CASH, GCASH, SPLIT (Cash+GCash)", () => {
+test("validateAndNormalizePayments: CARD/MAYA/QRPH rejected while disabled (defaults)", () => {
   for (const legacy of ["CARD", "MAYA", "QRPH"]) {
     assert.throws(
       () =>
@@ -187,7 +187,7 @@ test("validateAndNormalizePayments: restricts methods to CASH, GCASH, SPLIT (Cas
     finalTotal: 150,
     payments: [
       { method: "CASH", amount: 60 },
-      { method: "GCASH", amount: 100, reference_number: "GC99887766" }
+      { method: "GCASH", amount: 100, reference_number: "0099887766554" }
     ]
   });
   assert.equal(splitCashFirst.payment_method, "SPLIT");
@@ -199,7 +199,7 @@ test("validateAndNormalizePayments: restricts methods to CASH, GCASH, SPLIT (Cas
     payment_method: "SPLIT",
     finalTotal: 150,
     payments: [
-      { method: "GCASH", amount: 50, reference_number: "GC11223344" },
+      { method: "GCASH", amount: 50, reference_number: "0011223344556" },
       { method: "CASH", amount: 100 }
     ]
   });

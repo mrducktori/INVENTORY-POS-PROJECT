@@ -59,7 +59,7 @@ const writeCategoryStationsMap = async (map) => {
 };
 
 // Writes need the edit permission; 'Products' only lets a user view the page.
-const requireCategoryWriteAccess = [requireFeature('ManageProducts'), requirePermission('ManageProducts')];
+const requireCategoryWriteAccess = [requireFeature('ManageProducts'), requireFeature('ManageProducts.Categories'), requirePermission('ManageProducts')];
 
 const normalizeCategoryName = (raw) =>
   String(raw || '').trim().replace(/\s+/g, ' ').toUpperCase();

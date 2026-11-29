@@ -2,7 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { useManageProducts } from './hooks/useManageProducts';
 import ConfirmModal from '../../components/shared/ConfirmModal';
 import { getCurrentUser } from '../../utils/authUtils';
-import { canAccess } from '../../utils/permissions';
+import { canAccess, canUseFeature } from '../../utils/permissions';
 import CategorySettingsModal from './components/products/CategorySettingsModal';
 import AddProductFormSection from './components/products/AddProductFormSection';
 import ProductListSection from './components/products/ProductListSection';
@@ -14,7 +14,8 @@ const ManageProducts = ({ subTab = null, onSubTabChange = null }) => {
   const user = getCurrentUser();
   const [localShowCategorySettings, setLocalShowCategorySettings] = useState(false);
   const isControlled = typeof onSubTabChange === 'function';
-  const showCategorySettings = isControlled ? subTab === 'CATEGORIES' : localShowCategorySettings;
+  const categoriesAllowed = canUseFeature('ManageProducts.Categories');
+  const showCategorySettings = categoriesAllowed && (isControlled ? subTab === 'CATEGORIES' : localShowCategorySettings);
 
   const [sortField, setSortField] = useState('name'); // 'name' | 'price'
   const [sortDirection, setSortDirection] = useState('asc'); // 'asc' | 'desc'
@@ -178,12 +179,14 @@ const ManageProducts = ({ subTab = null, onSubTabChange = null }) => {
           >
             Modify Existing
           </button>
-          <button
-            className="px-4 py-2.5 text-sm md:text-base font-bold uppercase tracking-wider rounded-lg text-gray-700 hover:bg-gray-50 hover:text-gray-900 transition-all ml-auto md:ml-0 border border-gray-200 bg-white cursor-pointer"
-            onClick={() => (isControlled ? onSubTabChange('CATEGORIES') : setLocalShowCategorySettings(true))}
-          >
-            Manage Categories
-          </button>
+          {categoriesAllowed && (
+            <button
+              className="px-4 py-2.5 text-sm md:text-base font-bold uppercase tracking-wider rounded-lg text-gray-700 hover:bg-gray-50 hover:text-gray-900 transition-all ml-auto md:ml-0 border border-gray-200 bg-white cursor-pointer"
+              onClick={() => (isControlled ? onSubTabChange('CATEGORIES') : setLocalShowCategorySettings(true))}
+            >
+              Manage Categories
+            </button>
+          )}
         </div>
       </div>
 

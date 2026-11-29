@@ -612,6 +612,10 @@ export const printShiftReading = (reading, shift = null, options = {}) => {
       <div class="coftea-summary-row"><span>Opening Float</span><span>${formatCurrency(shift?.opening_cash ?? reading.opening_cash ?? 0)}</span></div>
       <div class="coftea-summary-row"><span>Cash Sales</span><span>${formatCurrency(reading.cash_sales)}</span></div>
       <div class="coftea-summary-row"><span>GCash Sales</span><span>${formatCurrency(reading.gcash_sales)}</span></div>
+      ${[['Maya Sales', reading.maya_sales], ['QR Ph Sales', reading.qrph_sales], ['Card Sales', reading.card_sales]]
+        .filter(([, v]) => Number(v || 0) !== 0)
+        .map(([label, v]) => `<div class="coftea-summary-row"><span>${label}</span><span>${formatCurrency(v)}</span></div>`)
+        .join('')}
       <div class="coftea-summary-row"><span>Maya Sales</span><span>${formatCurrency(reading.maya_sales)}</span></div>
       <div class="coftea-summary-row"><span>Card Sales</span><span>${formatCurrency(reading.card_sales)}</span></div>
       <div class="coftea-summary-row"><span>QRPH Sales</span><span>${formatCurrency(reading.qrph_sales)}</span></div>

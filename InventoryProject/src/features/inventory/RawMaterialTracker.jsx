@@ -5,7 +5,7 @@ import { getManilaDateOnly } from '../../utils/dateUtils';
 import { TableSkeleton } from '../../components/shared/SkeletonLoader';
 import Pagination from '../../components/shared/Pagination';
 import { getCurrentUser } from '../../api/authApi';
-import { canStocktake } from '../../utils/permissions';
+import { canStocktake, canUseFeature } from '../../utils/permissions';
 import RawMaterialStocktakeSection from './components/RawMaterialStocktakeSection';
 import ExpiryLevelBadge from './components/ExpiryLevelBadge';
 
@@ -87,7 +87,7 @@ const getNearestExpiryMeta = (ing, todayManila) => {
 const RawMaterialTracker = ({ subTab = null, onSubTabChange = null }) => {
   const [localMode, setLocalMode] = useState('LIVE_STOCK'); // 'LIVE_STOCK' | 'STOCKTAKE'
   const isControlled = typeof onSubTabChange === 'function';
-  const stocktakeAllowed = canStocktake(getCurrentUser());
+  const stocktakeAllowed = canStocktake(getCurrentUser()) && canUseFeature('Inventory.Stocktake');
   const rawMode = isControlled ? (subTab === 'STOCKTAKE' ? 'STOCKTAKE' : 'LIVE_STOCK') : localMode;
   const mode = stocktakeAllowed ? rawMode : 'LIVE_STOCK';
   const [ingredients, setIngredients] = useState([]);

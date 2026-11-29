@@ -172,6 +172,7 @@ router.post("/login", authLimiter, async (req, res) => {
       password_hash: _password_hash,
       pin_hash: _pin_hash,
       current_session_id: _previousSession,
+      hidden_nav_sections: _hiddenNav, // legacy per-user nav prefs, no longer used
       ...userWithoutPassword
     } = data;
     

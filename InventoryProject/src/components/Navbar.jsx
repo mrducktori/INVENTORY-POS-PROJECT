@@ -1,11 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { logoutUser, getCurrentUser } from '../api/authApi';
-import { saveNavPrefs } from '../api/usersApi';
 import { useNotifications, EMPTY_LOW_STOCK } from '../features/dashboard/hooks/useNotifications';
 import { getCmsMap } from '../api/cmsApi';
 import ThemeToggle from './ThemeToggle';
 import NotificationInbox from '../features/dashboard/components/NotificationInbox';
-import { PERMISSION_GROUPS, canAccess, getUserPermissions, usesPagePermissions, getRoleLabel, canStocktake } from '../utils/permissions';
+import { PERMISSION_GROUPS, canAccess, getUserPermissions, usesPagePermissions, getRoleLabel, canStocktake, useFeatureStore } from '../utils/permissions';
 
 const MENU_CONFIG = {
   Supplier: [
@@ -144,7 +143,8 @@ const buildPermissionMenu = (user) => {
 
       const expandedItems = permittedPages
         .flatMap((p) => EXPANDED_PAGE_LINKS[p.key] || [{ label: p.label, value: p.key }])
-        .filter((l) => l.value !== 'RawMaterialTracker/STOCKTAKE' || canStocktake(user));
+        .filter((l) => l.value !== 'RawMaterialTracker/STOCKTAKE' || canStocktake(user))
+        .filter((l) => canAccess(user, l.value));
 
       if (group.pages.length === 1 && expandedItems.length === 1) {
         return { label: group.label, value: expandedItems[0].value };
@@ -155,29 +155,9 @@ const buildPermissionMenu = (user) => {
 };
 
 const Navbar = ({ activeTab, onTabChange }) => {
+  useFeatureStore(); // re-render when owner switches change
   const [currentUser] = useState(() => getCurrentUser());
   const userRole = currentUser?.role || null;
-  // Personal "declutter my sidebar" preference -- which top-level sections THIS account has
-  // hidden from its own view. Purely cosmetic: it never changes what the account can access.
-  const [hiddenSections, setHiddenSections] = useState(() =>
-    Array.isArray(currentUser?.hidden_nav_sections) ? currentUser.hidden_nav_sections : []
-  );
-  const toggleSectionHidden = (label) => {
-    const next = hiddenSections.includes(label)
-      ? hiddenSections.filter((l) => l !== label)
-      : [...hiddenSections, label];
-    setHiddenSections(next);
-    try {
-      const stored = JSON.parse(localStorage.getItem('user') || 'null');
-      if (stored) localStorage.setItem('user', JSON.stringify({ ...stored, hidden_nav_sections: next }));
-    } catch {
-      // ignore storage errors
-    }
-    saveNavPrefs(next).catch(() => {
-      // A failed save just means it may not follow this account to another device/login;
-      // the local toggle above still takes effect immediately for this session.
-    });
-  };
   const [expanded, setExpanded] = useState(null);
   const [isCollapsed, setIsCollapsed] = useState(() => {
     try {
@@ -298,36 +278,6 @@ const Navbar = ({ activeTab, onTabChange }) => {
       {menuItems.map((item) => {
         const hasActiveChild = item.submenu?.some((s) => s.value === activeTab);
         const isGroupOpen = !collapsed && effectiveExpanded === item.label;
-        const isHidden = Boolean(item.submenu) && hiddenSections.includes(item.label);
-
-        if (isHidden && collapsed) {
-          // No room for a restore affordance in the icon-only rail; expand the sidebar to unhide.
-          return null;
-        }
-
-        if (isHidden) {
-          // A greyed stub, not a silent disappearance: the section's name stays visible with a
-          // one-click way to bring it back, so hiding it never turns into "where did this go?".
-          return (
-            <li key={item.label} className="p-0">
-              <div className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-zinc-600">
-                <span className="flex items-center gap-3 text-xs font-semibold truncate">
-                  <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3.98 8.223A10.477 10.477 0 001.934 12C3.226 16.338 7.244 19.5 12 19.5c.993 0 1.953-.138 2.863-.395M6.228 6.228A10.45 10.45 0 0112 4.5c4.756 0 8.774 3.162 10.066 7.5a10.522 10.522 0 01-4.293 5.774M6.228 6.228L3 3m3.228 3.228l3.65 3.65m7.894 7.894L21 21m-3.228-3.228l-3.65-3.65m0 0a3 3 0 10-4.243-4.243m4.242 4.242L9.88 9.88" />
-                  </svg>
-                  <span className="truncate">{item.label} (hidden)</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => toggleSectionHidden(item.label)}
-                  className="shrink-0 px-2 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-white transition-colors cursor-pointer"
-                >
-                  Show
-                </button>
-              </div>
-            </li>
-          );
-        }
 
         return (
           <li key={item.value || item.label} className="p-0">
@@ -372,23 +322,6 @@ const Navbar = ({ activeTab, onTabChange }) => {
                     </svg>
                   )}
                 </button>
-                {!collapsed && (
-                  <button
-                    type="button"
-                    title={`Hide ${item.label} from your sidebar`}
-                    aria-label={`Hide ${item.label} from your sidebar`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      toggleSectionHidden(item.label);
-                    }}
-                    className="shrink-0 p-2 rounded-lg text-zinc-500 hover:text-white hover:bg-zinc-800 cursor-pointer transition-colors"
-                  >
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.036 12.322a1.012 1.012 0 010-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178z" />
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                    </svg>
-                  </button>
-                )}
               </div>
 
                 <div

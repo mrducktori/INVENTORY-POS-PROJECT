@@ -34,7 +34,7 @@ router.post('/forecast/refresh', requireFeature('Forecasting'), requireRole('Own
 });
 
 // Owner-entered special dates (exam week, school break...) that the nightly AI is told about.
-router.get('/special-dates', requireFeature('Forecasting'), async (req, res) => {
+router.get('/special-dates', requireFeature('Forecasting'), requireFeature('Forecasting.SpecialDates'), async (req, res) => {
   try {
     res.json(await forecastService.listSpecialDates());
   } catch (err) {
@@ -42,7 +42,7 @@ router.get('/special-dates', requireFeature('Forecasting'), async (req, res) => 
   }
 });
 
-router.post('/special-dates', requireFeature('Forecasting'), requireRole('Owner', 'Admin'), async (req, res) => {
+router.post('/special-dates', requireFeature('Forecasting'), requireFeature('Forecasting.SpecialDates'), requireRole('Owner', 'Admin'), async (req, res) => {
   try {
     res.status(201).json(await forecastService.createSpecialDate(req.body || {}, req.user?.id || null));
   } catch (err) {
@@ -50,7 +50,7 @@ router.post('/special-dates', requireFeature('Forecasting'), requireRole('Owner'
   }
 });
 
-router.delete('/special-dates/:id', requireFeature('Forecasting'), requireRole('Owner', 'Admin'), async (req, res) => {
+router.delete('/special-dates/:id', requireFeature('Forecasting'), requireFeature('Forecasting.SpecialDates'), requireRole('Owner', 'Admin'), async (req, res) => {
   try {
     await forecastService.deleteSpecialDate(req.params.id);
     res.json({ success: true });

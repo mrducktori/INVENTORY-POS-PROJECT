@@ -35,6 +35,9 @@ const ReceiptJournalToolbar = ({
     { id: 'TODAY', label: 'Today', count: counts.today },
     { id: 'CASH', label: 'Cash', count: counts.cash },
     { id: 'GCASH', label: 'GCash', count: counts.gcash },
+    { id: 'MAYA', label: 'Maya', count: counts.maya },
+    { id: 'QRPH', label: 'QR Ph', count: counts.qrph },
+    { id: 'CARD', label: 'Card', count: counts.card },
     { id: 'DISCOUNTED', label: 'Discounted', count: counts.discounted },
   ];
 

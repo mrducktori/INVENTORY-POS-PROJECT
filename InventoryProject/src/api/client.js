@@ -100,6 +100,9 @@ export async function apiCall(endpoint, options = {}) {
         clearUserSession(reason);
         window.location.href = "/coftealoginpageforstaff";
       }
+      if (response.status === 403 && data.featureDisabled) {
+        window.dispatchEvent(new Event("features:updated"));
+      }
       const err = new Error(data.error || `API Error: ${response.status}`);
       err.payload = data;
       err.code = data.code;

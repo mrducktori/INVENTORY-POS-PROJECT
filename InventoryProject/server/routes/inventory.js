@@ -3,7 +3,7 @@ import * as inventoryController from "../controllers/inventoryController.js";
 import { requireRole } from "../middleware/authMiddleware.js";
 import { requirePermission } from "../middleware/permissionMiddleware.js";
 import { createLimiter } from "../middleware/rateLimiter.js";
-import { requireFeature } from "../services/featureService.js";
+import { requireFeature, requireOwnSwitch } from "../services/featureService.js";
 
 const router = express.Router();
 router.use(requireRole("Owner", "Admin", "Staff", "Custom"));
@@ -23,9 +23,9 @@ router.put("/ingredients/:id/restore", requireFeature("ManageRawMaterials"), req
 
 router.get("/batches", inventoryController.getBatches);
 router.get("/expiry-alerts", inventoryController.getExpiryAlerts);
-router.get("/stocktake", requireFeature("RawMaterialTracker"), inventoryController.getStocktakeHistory);
-router.post("/stocktake", requireRole("Owner", "Admin", "Custom"), requireFeature("RawMaterialTracker"), requirePermission("RawMaterialTracker"), inventoryController.performStocktake);
-router.post("/ocr-scan", createLimiter, requireRole("Owner", "Admin", "Custom"), requireFeature("StockReceived", "PurchaseOrders"), requirePermission("StockReceived", "PurchaseOrders"), inventoryController.scanOcrDocument);
+router.get("/stocktake", requireFeature("RawMaterialTracker"), requireFeature("Inventory.Stocktake"), inventoryController.getStocktakeHistory);
+router.post("/stocktake", requireRole("Owner", "Admin", "Custom"), requireFeature("RawMaterialTracker"), requireFeature("Inventory.Stocktake"), requirePermission("RawMaterialTracker"), inventoryController.performStocktake);
+router.post("/ocr-scan", createLimiter, requireRole("Owner", "Admin", "Custom"), requireFeature("StockReceived", "PurchaseOrders"), requireOwnSwitch("Inventory.DocumentOCR"), requirePermission("StockReceived", "PurchaseOrders"), inventoryController.scanOcrDocument);
 
 router.get("/categories", requireFeature("ManageRawMaterials"), inventoryController.getCategories);
 router.post("/categories", requireRole("Owner", "Admin", "Custom"), requireFeature("ManageRawMaterials"), requirePermission("ManageRawMaterials"), inventoryController.createCategory);

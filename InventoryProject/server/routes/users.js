@@ -424,31 +424,6 @@ router.put('/:id', requireAuth, requireRole('Admin', 'Owner'), userManagementLim
   }
 });
 
-// Self-service only: an account hiding a section from its OWN sidebar. Purely a display
-// preference (see utils/permissions.js canAccess for the real access control), so no role
-// check and no password re-confirmation -- those guard actual account changes, not this.
-router.put('/me/nav-prefs', requireAuth, async (req, res) => {
-  try {
-    const raw = req.body?.hidden_nav_sections;
-    if (!Array.isArray(raw) || raw.length > 30 || raw.some((s) => typeof s !== 'string' || s.length > 60)) {
-      return res.status(400).json({ error: 'hidden_nav_sections must be an array of short strings.' });
-    }
-    const hidden_nav_sections = [...new Set(raw)];
-
-    const { data, error } = await supabase
-      .from('users')
-      .update({ hidden_nav_sections })
-      .eq('id', req.user.id)
-      .select('id, hidden_nav_sections')
-      .single();
-    if (error) throw error;
-
-    res.json(data);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
 let hasEmployeeShiftsTable = null;
 
 // Get employee shifts for a given date — requires internal café role

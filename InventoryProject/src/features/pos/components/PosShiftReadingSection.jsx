@@ -231,11 +231,11 @@ const PosShiftReadingSection = ({ user }) => {
             {[
               { label: 'Cash Sales', val: xReading?.cash_sales },
               { label: 'GCash', val: xReading?.gcash_sales },
-              { label: 'Maya', val: xReading?.maya_sales },
-              { label: 'Card', val: xReading?.card_sales },
-              { label: 'QRPH', val: xReading?.qrph_sales },
+              { label: 'Maya', val: xReading?.maya_sales, hideZero: true },
+              { label: 'QR Ph', val: xReading?.qrph_sales, hideZero: true },
+              { label: 'Card', val: xReading?.card_sales, hideZero: true },
               { label: 'Discounts', val: xReading?.total_discounts }
-            ].map((item) => (
+            ].filter((item) => !item.hideZero || Number(item.val || 0) !== 0).map((item) => (
               <div key={item.label} className="p-3 rounded-xl bg-gray-50 border border-gray-200">
                 <div className="text-[11px] font-semibold text-gray-500 uppercase tracking-wider">{item.label}</div>
                 <div className="text-sm font-bold font-mono text-gray-900 mt-1">{formatPeso(item.val)}</div>

@@ -8,6 +8,7 @@ import IngredientRestockTab from './components/IngredientRestockTab';
 import MenuDemandTab from './components/MenuDemandTab';
 import ProductForecastModal from './components/ProductForecastModal';
 import ForecastGuideModal from './components/ForecastGuideModal';
+import { canUseFeature } from '../../utils/permissions';
 import SpecialDatesPanel from './components/SpecialDatesPanel';
 
 const DemandForecasting = ({ onOrderToPO = null }) => {
@@ -175,7 +176,7 @@ const DemandForecasting = ({ onOrderToPO = null }) => {
         />
       )}
 
-      <SpecialDatesPanel />
+      {canUseFeature('Forecasting.SpecialDates') && <SpecialDatesPanel />}
 
       <ProductForecastModal
         isOpen={Boolean(detailProduct)}

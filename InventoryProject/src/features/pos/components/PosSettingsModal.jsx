@@ -5,10 +5,7 @@ import { uploadCmsImage } from '../../../api/cmsApi';
 import SearchableIngredientSelect from '../../../components/shared/SearchableIngredientSelect';
 import InfoTip from '../../../components/shared/InfoTip';
 import { getCurrentUser } from '../../../utils/authUtils';
-
-const PROVIDERS = [
-  { id: 'GCASH', label: 'GCash' }
-];
+import { resolvePaymentMethods } from './paymentMethodDefaults';
 
 const BUILTIN_DISCOUNT_IDS = new Set(['SENIOR', 'PWD', 'STUDENT', 'STAFF']);
 const RESERVED_DISCOUNT_IDS = new Set(['NONE', 'PROMO', 'PROMO_CODE', 'CUSTOM']);
@@ -55,26 +52,9 @@ const buildDefaultSettings = (initial = null) => {
       student_rate: presets.student_rate ?? 0.10,
       staff_rate: presets.staff_rate ?? 0.15
     },
-  ewallet_accounts: {
-    GCASH: {
-      account_name: initial?.ewallet_accounts?.GCASH?.account_name ?? 'CofTea Cafe',
-      account_number: initial?.ewallet_accounts?.GCASH?.account_number ?? '',
-      qr_image_url: initial?.ewallet_accounts?.GCASH?.qr_image_url ?? '',
-      instructions: initial?.ewallet_accounts?.GCASH?.instructions ?? 'Scan QR or send to GCash number and enter the Reference #.'
-    },
-    MAYA: {
-      account_name: initial?.ewallet_accounts?.MAYA?.account_name ?? 'CofTea Cafe',
-      account_number: initial?.ewallet_accounts?.MAYA?.account_number ?? '',
-      qr_image_url: initial?.ewallet_accounts?.MAYA?.qr_image_url ?? '',
-      instructions: initial?.ewallet_accounts?.MAYA?.instructions ?? 'Scan QR or send to Maya number and enter the Reference #.'
-    },
-    QRPH: {
-      account_name: initial?.ewallet_accounts?.QRPH?.account_name ?? 'CofTea Cafe',
-      account_number: initial?.ewallet_accounts?.QRPH?.account_number ?? '',
-      qr_image_url: initial?.ewallet_accounts?.QRPH?.qr_image_url ?? '',
-      instructions: initial?.ewallet_accounts?.QRPH?.instructions ?? 'Scan QRPH code and enter the Reference #.'
-    }
-  },
+  payment_methods: resolvePaymentMethods(initial?.payment_methods),
+  allow_split: initial?.allow_split !== false,
+  max_split_legs: Math.min(5, Math.max(2, Number(initial?.max_split_legs) || 2)),
   takeout_packaging: {
     carrier_ingredient_id: initial?.takeout_packaging?.carrier_ingredient_id || null,
     carrier_qty_per_order: initial?.takeout_packaging?.carrier_qty_per_order ?? 1,
@@ -258,16 +238,10 @@ const PosSettingsModal = ({ allIngredients = [], initialSettings = null, onSaved
     setNewDiscount({ label: '', rate_percent: '', requires_id: false, vat_exempt: false });
   };
 
-  const handleWalletChange = (provider, field, value) => {
+  const handleMethodChange = (id, field, value) => {
     setSettings((prev) => ({
       ...prev,
-      ewallet_accounts: {
-        ...prev.ewallet_accounts,
-        [provider]: {
-          ...prev.ewallet_accounts[provider],
-          [field]: value
-        }
-      }
+      payment_methods: prev.payment_methods.map((m) => (m.id === id ? { ...m, [field]: value } : m))
     }));
   };
 
@@ -287,7 +261,7 @@ const PosSettingsModal = ({ allIngredients = [], initialSettings = null, onSaved
       // instead of uploading straight to storage with the public anon key.
       const publicUrl = await uploadCmsImage(file, `pos-qr-${provider.toLowerCase()}`);
 
-      handleWalletChange(provider, 'qr_image_url', publicUrl);
+      handleMethodChange(provider, 'qr_image_url', publicUrl);
       setNotice({ type: 'success', text: `${provider} QR image uploaded. Click Save Setup to apply.` });
     } catch (err) {
       setNotice({ type: 'error', text: err.message || `Failed to upload ${provider} QR image.` });
@@ -325,7 +299,7 @@ const PosSettingsModal = ({ allIngredients = [], initialSettings = null, onSaved
           <div>
             <h2 className="m-0 text-lg md:text-xl font-bold tracking-wide">POS Store Setup</h2>
             <p className="m-0 text-xs text-gray-300 font-medium mt-0.5">
-              Configure promos, discount rates, GCash/Maya QR payment codes, and take-out packaging.
+              Configure promos, discount rates, payment methods, and take-out packaging.
             </p>
           </div>
           <button
@@ -344,7 +318,7 @@ const PosSettingsModal = ({ allIngredients = [], initialSettings = null, onSaved
         <div className="px-6 py-3 bg-gray-50 border-b border-gray-200 flex flex-wrap gap-2 shrink-0">
           {[
             { id: 'PROMOS', label: 'Promos & Discounts' },
-            { id: 'QR_WALLETS', label: 'E-Wallet & Static QR' },
+            { id: 'QR_WALLETS', label: 'Payment Methods' },
             { id: 'PACKAGING_KDS', label: 'Packaging' }
           ].map((tab) => (
             <button
@@ -786,107 +760,208 @@ const PosSettingsModal = ({ allIngredients = [], initialSettings = null, onSaved
               )}
 
               {activeTab === 'QR_WALLETS' && (
-                <div className="space-y-4">
+                <fieldset disabled={!isOwner} className="space-y-4 min-w-0 border-0 p-0 m-0">
+                  {!isOwner && <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs font-semibold text-amber-800">Only the Owner can change payment methods.</div>}
                   <div className="p-3.5 bg-zinc-50 border border-zinc-200 rounded-xl text-xs text-zinc-700 leading-relaxed">
-                    Upload your store&rsquo;s GCash static QR code image and account number. Cashiers see this QR image during checkout alongside GCash receipt OCR verification, while keeping the channel ready for future live e-wallet or QR gateways.
+                    Choose which payment methods cashiers can accept. Cash is always on. For e-wallets and cards, set the account details, QR image and the reference-number rules the cashier must follow.
+                  </div>
+
+                  <div className="bg-white border border-gray-200 rounded-xl p-4 flex flex-wrap items-center gap-x-6 gap-y-2">
+                    <label className="inline-flex items-center gap-2 text-xs font-bold text-gray-800 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={settings.allow_split}
+                        onChange={(e) => setSettings((p) => ({ ...p, allow_split: e.target.checked }))}
+                        className="w-4 h-4 accent-gray-900"
+                      />
+                      Allow split payments
+                    </label>
+                    <label className={`inline-flex items-center gap-2 text-xs font-semibold text-gray-700 ${settings.allow_split ? '' : 'opacity-50'}`}>
+                      Max split legs
+                      <select
+                        value={settings.max_split_legs}
+                        disabled={!settings.allow_split}
+                        onChange={(e) => setSettings((p) => ({ ...p, max_split_legs: Number(e.target.value) }))}
+                        className="px-2 py-1 border border-gray-300 rounded-lg text-xs font-bold bg-white"
+                      >
+                        {[2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}</option>)}
+                      </select>
+                    </label>
                   </div>
 
                   <div className="grid grid-cols-1 gap-4">
-                    {PROVIDERS.map(({ id, label }) => {
-                      const wallet = settings.ewallet_accounts[id] || {};
+                    {settings.payment_methods.map((pm) => {
+                      const id = pm.id;
+                      const isCash = pm.type === 'CASH';
                       const isUploading = uploadingProvider === id;
+                      const showQr = pm.type === 'EWALLET';
                       return (
-                        <div key={id} className="bg-white border border-gray-200 rounded-xl p-4 space-y-3">
-                          <div className="flex items-center justify-between border-b border-gray-100 pb-2">
-                            <span className="text-sm font-extrabold text-gray-900">{label} Payment Channel</span>
-                            <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-gray-100 text-gray-600">
-                              {wallet.qr_image_url ? 'QR Uploaded' : 'Reference Verification Only'}
-                            </span>
+                        <div key={id} className={`bg-white border border-gray-200 rounded-xl p-4 space-y-3 ${pm.enabled ? '' : 'opacity-70'}`}>
+                          <div className="flex items-center justify-between border-b border-gray-100 pb-2 gap-3">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="text-sm font-extrabold text-gray-900 truncate">{pm.label || id}</span>
+                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-gray-100 text-gray-500 font-mono">{id}</span>
+                            </div>
+                            {isCash ? (
+                              <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">Always on</span>
+                            ) : (
+                              <label className="inline-flex items-center gap-1.5 text-xs font-bold text-gray-800 cursor-pointer select-none">
+                                <input
+                                  type="checkbox"
+                                  checked={pm.enabled}
+                                  onChange={(e) => handleMethodChange(id, 'enabled', e.target.checked)}
+                                  className="w-4 h-4 accent-gray-900"
+                                />
+                                Enabled
+                              </label>
+                            )}
                           </div>
 
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                             <div className="flex flex-col gap-1">
-                              <label className="text-[11px] font-bold text-gray-600 uppercase">Account / Merchant Name</label>
+                              <label className="text-[11px] font-bold text-gray-600 uppercase">Label shown to cashier</label>
                               <input
                                 type="text"
-                                maxLength={100}
-                                value={wallet.account_name || ''}
-                                onChange={(e) => handleWalletChange(id, 'account_name', e.target.value)}
+                                maxLength={30}
+                                value={pm.label}
+                                onChange={(e) => handleMethodChange(id, 'label', e.target.value)}
                                 className="px-3 py-2 border border-gray-300 rounded-lg text-xs font-semibold bg-white"
                               />
                             </div>
-                            <div className="flex flex-col gap-1">
-                              <label className="text-[11px] font-bold text-gray-600 uppercase">Mobile / Account Number</label>
-                              <input
-                                type="text"
-                                maxLength={40}
-                                placeholder="e.g. 09XX XXX XXXX"
-                                value={wallet.account_number || ''}
-                                onChange={(e) => handleWalletChange(id, 'account_number', e.target.value)}
-                                className="px-3 py-2 border border-gray-300 rounded-lg text-xs font-semibold font-mono bg-white"
-                              />
-                            </div>
-                          </div>
-
-                          <div className="flex flex-col sm:flex-row gap-4 items-start">
-                            <div className="flex-1 w-full space-y-2">
-                              <label className="block text-[11px] font-bold text-gray-600 uppercase">
-                                Static QR Code Image (PNG / JPG / WEBP)
-                              </label>
-                              <div className="flex flex-wrap items-center gap-2">
-                                <input
-                                  type="file"
-                                  accept=".png,.jpg,.jpeg,.webp"
-                                  disabled={isUploading}
-                                  onChange={(e) => handleUploadQrImage(id, e)}
-                                  className="text-xs text-gray-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border file:border-gray-300 file:text-xs file:font-bold file:bg-gray-100 file:text-gray-800 hover:file:bg-gray-200 cursor-pointer"
-                                />
-                                {isUploading && (
-                                  <span className="text-xs font-bold text-blue-600 animate-pulse">Uploading QR...</span>
-                                )}
-                                {wallet.qr_image_url && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleWalletChange(id, 'qr_image_url', '')}
-                                    className="px-2.5 py-1 text-[11px] font-bold text-red-600 bg-red-50 border border-red-200 rounded-lg cursor-pointer"
-                                  >
-                                    Clear QR
-                                  </button>
-                                )}
-                              </div>
-                              <input
-                                type="text"
-                                maxLength={500}
-                                placeholder="Or paste public QR image URL (https://...)"
-                                value={wallet.qr_image_url || ''}
-                                onChange={(e) => handleWalletChange(id, 'qr_image_url', e.target.value)}
-                                className="w-full px-3 py-1.5 border border-gray-300 rounded-lg text-xs bg-white"
-                              />
-                              <input
-                                type="text"
-                                maxLength={250}
-                                placeholder="Cashier instructions..."
-                                value={wallet.instructions || ''}
-                                onChange={(e) => handleWalletChange(id, 'instructions', e.target.value)}
-                                className="w-full px-3 py-1.5 border border-gray-300 rounded-lg text-xs bg-white"
-                              />
-                            </div>
-
-                            {wallet.qr_image_url && (
-                              <div className="w-24 h-24 rounded-xl border border-gray-200 overflow-hidden bg-gray-50 shrink-0 flex items-center justify-center">
-                                <img
-                                  src={wallet.qr_image_url}
-                                  alt={`${label} QR`}
-                                  className="w-full h-full object-contain"
-                                />
-                              </div>
+                            {!isCash && (
+                              <>
+                                <div className="flex flex-col gap-1">
+                                  <label className="text-[11px] font-bold text-gray-600 uppercase">Account / Merchant Name</label>
+                                  <input
+                                    type="text"
+                                    maxLength={100}
+                                    value={pm.account_name}
+                                    onChange={(e) => handleMethodChange(id, 'account_name', e.target.value)}
+                                    className="px-3 py-2 border border-gray-300 rounded-lg text-xs font-semibold bg-white"
+                                  />
+                                </div>
+                                <div className="flex flex-col gap-1">
+                                  <label className="text-[11px] font-bold text-gray-600 uppercase">Mobile / Account Number</label>
+                                  <input
+                                    type="text"
+                                    maxLength={40}
+                                    placeholder="e.g. 09XX XXX XXXX"
+                                    value={pm.account_number}
+                                    onChange={(e) => handleMethodChange(id, 'account_number', e.target.value)}
+                                    className="px-3 py-2 border border-gray-300 rounded-lg text-xs font-semibold font-mono bg-white"
+                                  />
+                                </div>
+                              </>
                             )}
                           </div>
+
+                          {showQr && (
+                            <div className="flex flex-col sm:flex-row gap-4 items-start">
+                              <div className="flex-1 w-full space-y-2">
+                                <label className="block text-[11px] font-bold text-gray-600 uppercase">
+                                  Static QR Code Image (PNG / JPG / WEBP)
+                                </label>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <input
+                                    type="file"
+                                    accept=".png,.jpg,.jpeg,.webp"
+                                    disabled={isUploading}
+                                    onChange={(e) => handleUploadQrImage(id, e)}
+                                    className="text-xs text-gray-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border file:border-gray-300 file:text-xs file:font-bold file:bg-gray-100 file:text-gray-800 hover:file:bg-gray-200 cursor-pointer"
+                                  />
+                                  {isUploading && (
+                                    <span className="text-xs font-bold text-blue-600 animate-pulse">Uploading QR...</span>
+                                  )}
+                                  {pm.qr_image_url && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleMethodChange(id, 'qr_image_url', '')}
+                                      className="px-2.5 py-1 text-[11px] font-bold text-red-600 bg-red-50 border border-red-200 rounded-lg cursor-pointer"
+                                    >
+                                      Clear QR
+                                    </button>
+                                  )}
+                                </div>
+                                <input
+                                  type="text"
+                                  maxLength={500}
+                                  placeholder="Or paste public QR image URL (https://...)"
+                                  value={pm.qr_image_url}
+                                  onChange={(e) => handleMethodChange(id, 'qr_image_url', e.target.value)}
+                                  className="w-full px-3 py-1.5 border border-gray-300 rounded-lg text-xs bg-white"
+                                />
+                              </div>
+                              {pm.qr_image_url && (
+                                <div className="w-24 h-24 rounded-xl border border-gray-200 overflow-hidden bg-gray-50 shrink-0 flex items-center justify-center">
+                                  <img src={pm.qr_image_url} alt={`${pm.label} QR`} className="w-full h-full object-contain" />
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          {!isCash && (
+                            <input
+                              type="text"
+                              maxLength={250}
+                              placeholder="Cashier instructions..."
+                              value={pm.instructions}
+                              onChange={(e) => handleMethodChange(id, 'instructions', e.target.value)}
+                              className="w-full px-3 py-1.5 border border-gray-300 rounded-lg text-xs bg-white"
+                            />
+                          )}
+
+                          {!isCash && (
+                            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-2 border-t border-gray-100">
+                              <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-700 cursor-pointer select-none">
+                                <input
+                                  type="checkbox"
+                                  checked={pm.requires_reference}
+                                  onChange={(e) => handleMethodChange(id, 'requires_reference', e.target.checked)}
+                                  className="w-3.5 h-3.5 accent-gray-900"
+                                />
+                                Requires reference #
+                              </label>
+                              <div className={`inline-flex items-center gap-1.5 text-xs font-semibold text-gray-700 ${pm.requires_reference ? '' : 'opacity-50'}`}>
+                                Length
+                                <input
+                                  type="number"
+                                  min="1"
+                                  max="60"
+                                  disabled={!pm.requires_reference}
+                                  value={pm.ref_min}
+                                  onChange={(e) => handleMethodChange(id, 'ref_min', Math.min(60, Math.max(1, Number(e.target.value) || 1)))}
+                                  aria-label={`${pm.label} minimum reference length`}
+                                  className="w-16 px-2 py-1 border border-gray-300 rounded-lg text-xs font-bold font-mono bg-white text-right"
+                                />
+                                to
+                                <input
+                                  type="number"
+                                  min="1"
+                                  max="60"
+                                  disabled={!pm.requires_reference}
+                                  value={pm.ref_max}
+                                  onChange={(e) => handleMethodChange(id, 'ref_max', Math.min(60, Math.max(1, Number(e.target.value) || 1)))}
+                                  aria-label={`${pm.label} maximum reference length`}
+                                  className="w-16 px-2 py-1 border border-gray-300 rounded-lg text-xs font-bold font-mono bg-white text-right"
+                                />
+                              </div>
+                              <label className={`inline-flex items-center gap-1.5 text-xs font-semibold text-gray-700 select-none ${pm.requires_reference ? 'cursor-pointer' : 'opacity-50'}`}>
+                                <input
+                                  type="checkbox"
+                                  checked={pm.ref_numeric}
+                                  disabled={!pm.requires_reference}
+                                  onChange={(e) => handleMethodChange(id, 'ref_numeric', e.target.checked)}
+                                  className="w-3.5 h-3.5 accent-gray-900"
+                                />
+                                Numbers only
+                              </label>
+                            </div>
+                          )}
                         </div>
                       );
                     })}
                   </div>
-                </div>
+                </fieldset>
               )}
 
               {activeTab === 'PACKAGING_KDS' && (

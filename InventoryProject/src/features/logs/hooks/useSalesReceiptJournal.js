@@ -43,8 +43,18 @@ export const CATEGORY_PILLS = [
   { id: 'PASTRIES', label: 'PASTRIES' },
   { id: 'CASH', label: 'CASH' },
   { id: 'GCASH', label: 'GCASH' },
+  { id: 'MAYA', label: 'MAYA' },
+  { id: 'QRPH', label: 'QRPH' },
+  { id: 'CARD', label: 'CARD' },
   { id: 'DISCOUNTED', label: 'DISCOUNTED' },
 ];
+
+const PAYMENT_FILTER_IDS = new Set(['CASH', 'GCASH', 'MAYA', 'QRPH', 'CARD']);
+
+// True when the receipt was paid with this method, directly or as one leg of a split.
+const saleUsesMethod = (sale, id) =>
+  String(sale.payment_method || '').toUpperCase() === id ||
+  [...(sale.payments || []), ...(sale.sale_payments || [])].some((l) => String(l?.method || '').toUpperCase() === id);
 
 export const DATE_PRESETS = [
   { id: 'RECENT', label: 'Latest' },
@@ -73,7 +83,7 @@ export const useSalesReceiptJournal = () => {
   const [endDate, setEndDate] = useState('');
 
   const [selectedType, setSelectedType] = useState('ALL');
-  const [statusScope, setStatusScope] = useState('ALL'); // 'ALL' | 'TODAY' | 'CASH' | 'GCASH' | 'DISCOUNTED'
+  const [statusScope, setStatusScope] = useState('ALL'); // 'ALL' | 'TODAY' | 'CASH' | 'GCASH' | 'MAYA' | 'QRPH' | 'CARD' | 'DISCOUNTED'
 
   const [sortField, setSortField] = useState('created');
   const [sortOrder, setSortOrder] = useState('desc');
@@ -96,6 +106,9 @@ export const useSalesReceiptJournal = () => {
     ...dynamicCategoryNames.map((cat) => ({ id: cat, label: cat })),
     { id: 'CASH', label: 'CASH' },
     { id: 'GCASH', label: 'GCASH' },
+    { id: 'MAYA', label: 'MAYA' },
+    { id: 'QRPH', label: 'QRPH' },
+    { id: 'CARD', label: 'CARD' },
     { id: 'DISCOUNTED', label: 'DISCOUNTED' },
   ], [dynamicCategoryNames]);
 
@@ -139,16 +152,13 @@ export const useSalesReceiptJournal = () => {
       };
       if (startDate) filters.start_date = startDate;
       if (endDate) filters.end_date = endDate;
-      if (selectedType === 'CASH' || selectedType === 'GCASH') {
-        filters.payment_method = selectedType;
-      } else if (selectedType === 'DISCOUNTED') {
+      // Payment-method filters run client-side (saleUsesMethod): the server column would miss split receipts.
+      if (selectedType === 'DISCOUNTED') {
         filters.discounted = true;
-      } else if (selectedType !== 'ALL') {
+      } else if (selectedType !== 'ALL' && !PAYMENT_FILTER_IDS.has(selectedType)) {
         filters.category = selectedType;
       }
-      if (statusScope === 'CASH' || statusScope === 'GCASH') {
-        filters.payment_method = statusScope;
-      } else if (statusScope === 'DISCOUNTED') {
+      if (statusScope === 'DISCOUNTED') {
         filters.discounted = true;
       }
       if (datePreset === 'RECENT') {
@@ -192,15 +202,12 @@ export const useSalesReceiptJournal = () => {
 
   const counts = useMemo(() => {
     let today = 0;
-    let cash = 0;
-    let gcash = 0;
+    const byMethod = { CASH: 0, GCASH: 0, MAYA: 0, QRPH: 0, CARD: 0 };
     let discounted = 0;
 
     sales.forEach((s) => {
       if (isSaleToday(s.created_at)) today += 1;
-      const method = String(s.payment_method || '').toUpperCase();
-      if (method === 'CASH') cash += 1;
-      if (method === 'GCASH') gcash += 1;
+      Object.keys(byMethod).forEach((id) => { if (saleUsesMethod(s, id)) byMethod[id] += 1; });
       if (Number(s.discount_amount || 0) > 0) discounted += 1;
     });
 
@@ -209,8 +216,11 @@ export const useSalesReceiptJournal = () => {
         ? sales.length
         : (totalServerCount > 0 ? totalServerCount : sales.length),
       today,
-      cash,
-      gcash,
+      cash: byMethod.CASH,
+      gcash: byMethod.GCASH,
+      maya: byMethod.MAYA,
+      qrph: byMethod.QRPH,
+      card: byMethod.CARD,
       discounted,
     };
   }, [sales, totalServerCount, datePreset, isSaleToday]);
@@ -272,10 +282,8 @@ export const useSalesReceiptJournal = () => {
   const filteredSales = useMemo(() => {
     return sales.filter((sale) => {
       if (selectedType !== 'ALL') {
-        if (selectedType === 'CASH') {
-          if (String(sale.payment_method || '').toUpperCase() !== 'CASH') return false;
-        } else if (selectedType === 'GCASH') {
-          if (String(sale.payment_method || '').toUpperCase() !== 'GCASH') return false;
+        if (PAYMENT_FILTER_IDS.has(selectedType)) {
+          if (!saleUsesMethod(sale, selectedType)) return false;
         } else if (selectedType === 'DISCOUNTED') {
           if (Number(sale.discount_amount || 0) <= 0) return false;
         } else {
@@ -288,8 +296,7 @@ export const useSalesReceiptJournal = () => {
 
       if (statusScope !== 'ALL') {
         if (statusScope === 'TODAY' && !isSaleToday(sale.created_at)) return false;
-        if (statusScope === 'CASH' && String(sale.payment_method || '').toUpperCase() !== 'CASH') return false;
-        if (statusScope === 'GCASH' && String(sale.payment_method || '').toUpperCase() !== 'GCASH') return false;
+        if (PAYMENT_FILTER_IDS.has(statusScope) && !saleUsesMethod(sale, statusScope)) return false;
         if (statusScope === 'DISCOUNTED' && Number(sale.discount_amount || 0) <= 0) return false;
       }
 

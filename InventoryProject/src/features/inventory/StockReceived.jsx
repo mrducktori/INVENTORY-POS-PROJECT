@@ -5,6 +5,7 @@ import { formatQuantity, formatNum } from '../../utils/productUtils';
 import { INPUT_LIMITS, validateAmountInput } from '../../utils/validationUtils';
 import { getManilaDateOnly, addDaysManila } from '../../utils/dateUtils';
 import SearchableIngredientSelect from '../../components/shared/SearchableIngredientSelect';
+import { canUseFeature } from '../../utils/permissions';
 import OcrScannerPanel from '../../components/shared/OcrScannerPanel';
 import Pagination from '../../components/shared/Pagination';
 import RefreshButton from '../../components/shared/RefreshButton';
@@ -194,11 +195,13 @@ const StockReceived = () => {
         </div>
       )}
 
-      <OcrScannerPanel
-        ingredients={activeIngredients}
-        scanMode="STOCK_RECEIVE"
-        onApplyItems={handleApplyOcrItems}
-      />
+      {canUseFeature('Inventory.DocumentOCR') && (
+        <OcrScannerPanel
+          ingredients={activeIngredients}
+          scanMode="STOCK_RECEIVE"
+          onApplyItems={handleApplyOcrItems}
+        />
+      )}
 
       <div className="bg-white border border-gray-200 shadow-sm rounded-xl overflow-hidden w-full mb-8">
         <div className="px-6 py-5 border-b border-gray-100 bg-gray-50/50">

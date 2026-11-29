@@ -2,5 +2,6 @@ import { apiCall } from './client.js';
 
 export const getFeatureSwitches = () => apiCall('/features');
 
-export const saveFeatureSwitches = (disabled) =>
-  apiCall('/features', { method: 'PUT', body: JSON.stringify({ disabled }) });
+// hidden = full map by role ({Admin:[],Staff:[],Custom:[]}); omit to leave unchanged.
+export const saveFeatureSwitches = (disabled, hidden) =>
+  apiCall('/features', { method: 'PUT', body: JSON.stringify(hidden === undefined ? { disabled } : { disabled, hidden }) });

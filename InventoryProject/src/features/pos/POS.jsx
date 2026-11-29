@@ -17,12 +17,13 @@ import SalesReceiptModal from "../../components/SalesReceiptModal";
 import ConfirmModal from "../../components/shared/ConfirmModal";
 import { CardGridSkeleton } from "../../components/shared/SkeletonLoader";
 import { usePOS } from "./hooks/usePOS";
+import { canUseFeature } from "../../utils/permissions";
 
 const WORKSPACE_TABS = [
   { id: "REGISTER", label: "Register" },
-  { id: "KDS", label: "Order Queue / KDS" },
-  { id: "VOIDS", label: "Void Sales" },
-  { id: "SHIFTS", label: "Shifts (X/Z)" }
+  { id: "KDS", label: "Order Queue / KDS", feature: "POS.KDS" },
+  { id: "VOIDS", label: "Void Sales", feature: "POS.Voids" },
+  { id: "SHIFTS", label: "Shifts (X/Z)", feature: "POS.Shifts" }
 ];
 
 const POS = ({ subTab = null, onSubTabChange = null }) => {
@@ -96,9 +97,9 @@ const POS = ({ subTab = null, onSubTabChange = null }) => {
   const selectedOptionsAvailability = getProductOptionsAvailability(selectedProduct, categorySettings);
   const isManagerRole = user?.role === "Owner" || user?.role === "Admin";
   const isControlledSubTab = typeof onSubTabChange === "function";
-  const workspace = isControlledSubTab
-    ? (subTab === "KDS" || subTab === "VOIDS" || subTab === "SHIFTS" ? subTab : "REGISTER")
-    : localWorkspace;
+  const allowedTabs = WORKSPACE_TABS.filter((t) => !t.feature || canUseFeature(t.feature));
+  const requestedWorkspace = isControlledSubTab ? subTab : localWorkspace;
+  const workspace = allowedTabs.some((t) => t.id === requestedWorkspace) ? requestedWorkspace : "REGISTER";
   const showPosSettings = isControlledSubTab
     ? (subTab === "SETUP" && isManagerRole)
     : localShowPosSettings;
@@ -134,7 +135,7 @@ const POS = ({ subTab = null, onSubTabChange = null }) => {
 
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex flex-wrap items-center gap-1.5 bg-gray-100 p-1 rounded-xl border border-gray-200">
-            {WORKSPACE_TABS.map((tab) => (
+            {allowedTabs.map((tab) => (
               <button
                 key={tab.id}
                 type="button"
@@ -285,9 +286,11 @@ const POS = ({ subTab = null, onSubTabChange = null }) => {
               </button>
             </div>
 
-            <div className="flex justify-end px-3 py-2 border-b border-gray-200">
-              <ExtraSupplyButton onNotice={showStockNotice} />
-            </div>
+            {canUseFeature("POS.ExtraSupplies") && (
+              <div className="flex justify-end px-3 py-2 border-b border-gray-200">
+                <ExtraSupplyButton onNotice={showStockNotice} />
+              </div>
+            )}
 
             {activeTab === "cart" && (
               <>

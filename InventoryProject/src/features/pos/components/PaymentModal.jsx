@@ -1,13 +1,14 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  createPaymentIntent,
   getPosSettings,
   scanGcashReceiptFile,
   uploadPosProofImage
 } from '../../../api/posApi';
 import { round2 } from '../../../utils/money';
 import { useFocusTrap } from '../../../components/shared/useFocusTrap';
+import { resolvePaymentMethods, validateReference } from './paymentMethodDefaults';
+import { canUseFeature, useFeatureStore } from '../../../utils/permissions';
 
 const DEFAULT_DISCOUNT_TYPES = [
   { id: 'SENIOR', label: 'Senior Citizen', rate_percent: 20, requires_id: true, vat_exempt: true, active: true },
@@ -22,14 +23,6 @@ const DEFAULT_PROMOS = [
   { code: 'WELCOME50', type: 'FIXED', value: 50, min_subtotal: 200, active: true, description: '₱50 off min ₱200' },
   { code: 'B1T1', type: 'B1T1', value: 0, min_subtotal: 0, active: true, description: 'Buy 1 Take 1' }
 ];
-
-const PAYMENT_METHODS = [
-  { id: 'CASH', label: 'Cash' },
-  { id: 'GCASH', label: 'GCash' },
-  { id: 'SPLIT', label: 'Split' }
-];
-
-const LEG_METHODS = ['CASH', 'GCASH'];
 
 const generateIdempotencyKey = () => {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -58,6 +51,9 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
 
   const effectiveSettings = posSettings || localSettings;
 
+  useFeatureStore(); // re-render when the owner changes switches
+  const promosOn = canUseFeature('POS.Promos');
+  const customOn = canUseFeature('POS.CustomDiscount');
   const discountOptions = useMemo(() => {
     const presets = effectiveSettings?.discount_presets || {};
     const itemizedList = Array.isArray(effectiveSettings?.discount_types) && effectiveSettings.discount_types.length > 0
@@ -94,10 +90,11 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
           badge: flags ? `${pct}% OFF (${flags})` : `${pct}% OFF`
         };
       }),
-      { id: 'PROMO_CODE', label: 'Promo Code / B1T1', rate: null, requires_id: false, vat_exempt: false, badge: 'Code' },
-      { id: 'CUSTOM', label: 'Custom', rate: null, requires_id: false, vat_exempt: false, badge: 'Custom' }
+      // Owner can switch promo/custom off; Senior/PWD are never switchable.
+      ...(promosOn ? [{ id: 'PROMO_CODE', label: 'Promo Code / B1T1', rate: null, requires_id: false, vat_exempt: false, badge: 'Code' }] : []),
+      ...(customOn ? [{ id: 'CUSTOM', label: 'Custom', rate: null, requires_id: false, vat_exempt: false, badge: 'Custom' }] : [])
     ];
-  }, [effectiveSettings]);
+  }, [effectiveSettings, promosOn, customOn]);
 
   const activePromoCodes = useMemo(() => {
     const list = Array.isArray(effectiveSettings?.promo_codes)
@@ -114,6 +111,10 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
     const raw = order?.discountType || 'NONE';
     return raw === 'PROMO' ? 'PROMO_CODE' : raw;
   });
+  // A promo/custom discount the owner switched off or hid must not stay applied.
+  useEffect(() => {
+    if (!discountOptions.some((d) => d.id === discountType)) setDiscountType('NONE');
+  }, [discountOptions, discountType]);
   const [customMode, setCustomMode] = useState(order?.customDiscountMode || 'PERCENT');
   const [customValue, setCustomValue] = useState(order?.customDiscountValue ?? '');
   const [managerPin, setManagerPin] = useState('');
@@ -132,18 +133,24 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
   const [ocrFeedback, setOcrFeedback] = useState(null);
   const [legOcrScanningIdx, setLegOcrScanningIdx] = useState(null);
   const [legOcrFeedback, setLegOcrFeedback] = useState({});
-  const [qrIntent, setQrIntent] = useState(null);
-  const [generatingQr, setGeneratingQr] = useState(false);
 
   const [splitLegs, setSplitLegs] = useState([
     { method: 'CASH', amount: '', reference_number: '' },
     { method: 'GCASH', amount: '', reference_number: '' }
   ]);
+  const enabledMethods = useMemo(
+    () => resolvePaymentMethods(effectiveSettings?.payment_methods).filter((m) => m.enabled),
+    [effectiveSettings]
+  );
+  const allowSplit = effectiveSettings?.allow_split !== false && enabledMethods.length >= 2;
+  const maxLegs = Math.min(5, Math.max(2, Number(effectiveSettings?.max_split_legs) || 2));
+  const methodCfg = (id) => enabledMethods.find((m) => m.id === id) || null;
+  const firstNonCash = enabledMethods.find((m) => m.type !== 'CASH')?.id || 'CASH';
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
-  const [qrPreviewOpen, setQrPreviewOpen] = useState(false);
+  const [qrPreviewOpen, setQrPreviewOpen] = useState(false); // false, or the method id whose QR is enlarged
   const dialogRef = useRef(null);
   useFocusTrap(dialogRef, Boolean(order), () => {
     if (qrPreviewOpen) { setQrPreviewOpen(false); return; } // Escape closes the enlarged QR first
@@ -151,9 +158,9 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
   });
 
   const subtotal = round2(parseFloat(order?.total) || 0);
-  const isQrProvider = method === 'GCASH';
-  const gcashWalletConfig = effectiveSettings?.ewallet_accounts?.GCASH || null;
-  const activeWalletConfig = isQrProvider ? gcashWalletConfig : null;
+  const activeWalletConfig = method === 'SPLIT' ? null : methodCfg(method);
+  const isQrProvider = Boolean(activeWalletConfig) && activeWalletConfig.type !== 'CASH';
+  const previewCfg = qrPreviewOpen ? methodCfg(qrPreviewOpen) : null;
   const selectedDiscountOption = useMemo(
     () => discountOptions.find((d) => d.id === discountType) || discountOptions[0],
     [discountOptions, discountType]
@@ -272,26 +279,17 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
   const handleSelectMethod = (nextMethod) => {
     setMethod(nextMethod);
     setError('');
-    setQrIntent(null);
-  };
-
-  const handleGenerateQr = async () => {
-    if (!isQrProvider) return;
-    try {
-      setGeneratingQr(true);
-      setError('');
-      const intent = await createPaymentIntent({ provider: method, amount: finalTotal });
-      setQrIntent(intent);
-    } catch (err) {
-      setError(err.message || 'Failed to generate QR payment intent.');
-    } finally {
-      setGeneratingQr(false);
+    if (nextMethod === 'SPLIT') {
+      // Drop legs that use a method the Owner has since disabled, and respect the leg cap.
+      setSplitLegs((prev) =>
+        prev.slice(0, maxLegs).map((leg) => (methodCfg(leg.method) ? leg : { ...leg, method: leg.method === 'CASH' ? 'CASH' : firstNonCash }))
+      );
     }
   };
 
   const handleAddSplitLeg = () => {
-    if (splitLegs.length >= 4) return;
-    setSplitLegs((prev) => [...prev, { method: 'GCASH', amount: '', reference_number: '' }]);
+    if (splitLegs.length >= maxLegs) return;
+    setSplitLegs((prev) => [...prev, { method: firstNonCash, amount: '', reference_number: '' }]);
   };
 
   const handleRemoveSplitLeg = (index) => {
@@ -431,8 +429,12 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
       payloadAmountReceived = round2(receivedNum);
       payloadChange = cashChange;
     } else if (method === 'SPLIT') {
-      if (splitLegs.length < 2 || splitLegs.length > 4) {
-        setError('Split payment requires between 2 and 4 payment legs.');
+      if (!allowSplit) {
+        setError('Split payments are not enabled.');
+        return;
+      }
+      if (splitLegs.length < 2 || splitLegs.length > maxLegs) {
+        setError(`Split payment requires between 2 and ${maxLegs} payment legs.`);
         return;
       }
       const normalizedLegs = [];
@@ -443,15 +445,21 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
           setError(`Split leg #${i + 1} amount must be between ₱0.01 and ₱1,000,000.`);
           return;
         }
+        const legCfg = methodCfg(leg.method);
+        if (!legCfg) {
+          setError(`Split leg #${i + 1}: ${leg.method} is not enabled.`);
+          return;
+        }
         const refTrim = (leg.reference_number || '').trim();
-        if (leg.method !== 'CASH' && (refTrim.length < 4 || refTrim.length > 60)) {
-          setError(`Split leg #${i + 1} (${leg.method}) requires a 4-60 character reference number.`);
+        const legRefErr = validateReference(legCfg, refTrim);
+        if (legRefErr) {
+          setError(`Split leg #${i + 1}: ${legRefErr}`);
           return;
         }
         normalizedLegs.push({
           method: leg.method,
           amount: round2(legAmt),
-          reference_number: leg.method === 'CASH' ? null : refTrim
+          reference_number: leg.method === 'CASH' || !refTrim ? null : refTrim
         });
       }
       if (splitSummary.nonCashAllocated > finalTotal + 0.01) {
@@ -466,9 +474,14 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
       payloadAmountReceived = splitSummary.totalAllocated;
       payloadChange = splitSummary.change;
     } else {
+      if (!activeWalletConfig) {
+        setError('This payment method is not enabled. Pick another method.');
+        return;
+      }
       const cleanRef = reference.trim();
-      if (cleanRef.length < 4 || cleanRef.length > 60) {
-        setError(`Please enter a valid ${method} reference / approval code (4-60 characters).`);
+      const refErr = validateReference(activeWalletConfig, cleanRef);
+      if (refErr) {
+        setError(refErr);
         return;
       }
       payloadReference = cleanRef;
@@ -782,12 +795,12 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
               <label className="block text-xs font-semibold text-gray-700 mb-2">
                 Payment Method
               </label>
-              <div className="grid grid-cols-3 bg-gray-100 rounded-xl p-1 gap-1">
-                {PAYMENT_METHODS.map((pm) => (
+              <div className="flex flex-wrap bg-gray-100 rounded-xl p-1 gap-1">
+                {[...enabledMethods, ...(allowSplit ? [{ id: 'SPLIT', label: 'Split' }] : [])].map((pm) => (
                   <button
                     key={pm.id}
                     type="button"
-                    className={`py-2 text-xs font-bold rounded-lg transition-all cursor-pointer border-none ${
+                    className={`flex-1 min-w-[5rem] py-2 text-xs font-bold rounded-lg transition-all cursor-pointer border-none ${
                       method === pm.id
                         ? 'bg-white text-gray-900 shadow-xs'
                         : 'text-gray-600 hover:text-gray-900 bg-transparent'
@@ -863,19 +876,20 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
                 {activeWalletConfig &&
                   (activeWalletConfig.qr_image_url ||
                     activeWalletConfig.account_number ||
-                    activeWalletConfig.account_name) && (
+                    activeWalletConfig.account_name ||
+                    activeWalletConfig.instructions) && (
                     <div className="p-3.5 bg-white border border-zinc-200 rounded-xl flex items-center gap-3.5 shadow-2xs">
                       {activeWalletConfig.qr_image_url && (
                         <button
                           type="button"
-                          onClick={() => setQrPreviewOpen(true)}
-                          aria-label={`Enlarge ${method} QR code`}
+                          onClick={() => setQrPreviewOpen(method)}
+                          aria-label={`Enlarge ${activeWalletConfig.label} QR code`}
                           title="Tap to enlarge so the customer can scan it"
                           className="relative w-24 h-24 rounded-lg border border-zinc-200 overflow-hidden bg-zinc-50 shrink-0 flex items-center justify-center p-0 cursor-zoom-in hover:border-zinc-400 transition-colors"
                         >
                           <img
                             src={activeWalletConfig.qr_image_url}
-                            alt={`${method} Store QR`}
+                            alt={`${activeWalletConfig.label} Store QR`}
                             className="w-full h-full object-contain"
                           />
                           <span className="absolute bottom-0 inset-x-0 bg-zinc-900/75 text-white text-[10px] font-bold py-0.5 text-center">Tap to enlarge</span>
@@ -883,7 +897,7 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
                       )}
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="text-xs font-extrabold text-zinc-900 uppercase tracking-wider">
-                          {method} Account Details
+                          {activeWalletConfig.label} Account Details
                         </div>
                         {activeWalletConfig.account_name && (
                           <div className="text-xs font-bold text-zinc-800 truncate">
@@ -904,53 +918,10 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
                     </div>
                   )}
 
-                <div className="p-3.5 bg-zinc-50 border border-zinc-200 rounded-xl space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <div className="text-xs font-bold text-zinc-900 uppercase tracking-wider">
-                        {method} QR Payment & Reference Verification
-                      </div>
-                      <div className="text-[11px] text-zinc-500 font-medium">
-                        Generate a tracking intent or verify customer payment reference below
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleGenerateQr}
-                      disabled={generatingQr || submitting}
-                      className="px-3 py-1.5 bg-zinc-900 hover:bg-black text-white rounded-lg text-xs font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50 shrink-0"
-                    >
-                      {generatingQr ? 'Generating...' : 'Generate QR'}
-                    </button>
-                  </div>
-
-                  {qrIntent && (
-                    <div className="p-3 bg-white border border-zinc-200 rounded-lg flex items-center gap-3">
-                      <div className="w-14 h-14 bg-zinc-900 text-white rounded-lg flex items-center justify-center shrink-0">
-                        <svg className="w-9 h-9" fill="none" stroke="currentColor" strokeWidth={1.6} viewBox="0 0 24 24" aria-hidden="true">
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 4.875c0-.621.504-1.125 1.125-1.125h4.5c.621 0 1.125.504 1.125 1.125v4.5c0 .621-.504 1.125-1.125 1.125h-4.5A1.125 1.125 0 013.75 9.375v-4.5zM3.75 14.625c0-.621.504-1.125 1.125-1.125h4.5c.621 0 1.125.504 1.125 1.125v4.5c0 .621-.504 1.125-1.125 1.125h-4.5a1.125 1.125 0 01-1.125-1.125v-4.5zM13.5 4.875c0-.621.504-1.125 1.125-1.125h4.5c.621 0 1.125.504 1.125 1.125v4.5c0 .621-.504 1.125-1.125 1.125h-4.5A1.125 1.125 0 0113.5 9.375v-4.5z" />
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 14.25h3.75v3.75H13.5v-3.75zm3.75 3.75h3v2.25h-3V18zm-3.75 0v2.25h1.5V18h-1.5zm5.25-3.75H20.25v2.25h-1.5v-2.25z" />
-                        </svg>
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-xs font-bold text-zinc-900 font-mono">{qrIntent.intent_id}</span>
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                            {qrIntent.mode || 'MANUAL_REFERENCE_VERIFICATION'}
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-zinc-500 font-mono truncate mt-0.5">
-                          {qrIntent.qr_payload}
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
                 <div className="flex flex-col gap-1.5">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <label className="text-xs font-semibold text-gray-700">{method} Reference Number *</label>
-                    <label className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-zinc-900 hover:bg-black text-white rounded-lg text-[11px] font-bold cursor-pointer">
+                    <label className="text-xs font-semibold text-gray-700">{activeWalletConfig.label} Reference Number{activeWalletConfig.requires_reference ? ' *' : ' (optional)'}</label>
+                    {method === 'GCASH' && canUseFeature('POS.GCashOCR') && <label className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-zinc-900 hover:bg-black text-white rounded-lg text-[11px] font-bold cursor-pointer">
                       <span>{ocrScanning ? 'Scanning Receipt...' : 'Scan Receipt (OCR)'}</span>
                       <input
                         type="file"
@@ -959,7 +930,7 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
                         onChange={(e) => handleGcashOcrUpload(e, null)}
                         className="hidden"
                       />
-                    </label>
+                    </label>}
                   </div>
                   {ocrFeedback && (
                     <div
@@ -974,16 +945,23 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
                   )}
                   <input
                     type="text"
-                    minLength={4}
-                    maxLength={60}
+                    inputMode={activeWalletConfig.ref_numeric ? 'numeric' : undefined}
+                    maxLength={activeWalletConfig.ref_max}
                     autoFocus
-                    placeholder="Enter 4-60 character Reference #"
+                    placeholder={
+                      activeWalletConfig.requires_reference
+                        ? `Enter ${activeWalletConfig.ref_min === activeWalletConfig.ref_max ? activeWalletConfig.ref_min : `${activeWalletConfig.ref_min}-${activeWalletConfig.ref_max}`}${activeWalletConfig.ref_numeric ? ' digit' : ' character'} Reference #`
+                        : 'Reference # (optional)'
+                    }
                     value={reference}
-                    onChange={(e) => setReference(e.target.value)}
-                    required
+                    onChange={(e) => setReference(activeWalletConfig.ref_numeric ? e.target.value.replace(/\D/g, '') : e.target.value)}
+                    required={activeWalletConfig.requires_reference}
                     disabled={submitting}
                     className="w-full px-4 py-2.5 text-sm font-medium border border-gray-300 rounded-xl focus:outline-none focus:border-gray-900 transition-all disabled:bg-gray-100"
                   />
+                  {reference.trim() && validateReference(activeWalletConfig, reference) && (
+                    <div className="text-[11px] font-semibold text-rose-600">{validateReference(activeWalletConfig, reference)}</div>
+                  )}
                 </div>
               </div>
             )}
@@ -993,23 +971,27 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <label className="text-xs font-bold text-gray-700 uppercase tracking-wider">
-                      Split Payment Legs ({splitLegs.length}/4)
+                      Split Payment Legs ({splitLegs.length}/{maxLegs})
                     </label>
                     <p className="m-0 text-[11px] text-zinc-500">
-                      Recorded on a single bill in the Receipt Journal (Cash first or GCash first).
+                      Recorded on a single bill in the Receipt Journal.
                     </p>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
-                    {gcashWalletConfig?.qr_image_url && splitLegs.some((l) => l.method === 'GCASH') && (
-                      <button
-                        type="button"
-                        onClick={() => setQrPreviewOpen(true)}
-                        className="px-2.5 py-1 bg-white hover:bg-zinc-100 text-zinc-800 rounded-lg text-xs font-bold cursor-pointer border border-zinc-300"
-                      >
-                        GCash QR
-                      </button>
-                    )}
-                    {splitLegs.length < 4 && (
+                    {[...new Set(splitLegs.map((l) => l.method))].map((id) => {
+                      const cfg = methodCfg(id);
+                      return cfg?.qr_image_url ? (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => setQrPreviewOpen(id)}
+                          className="px-2.5 py-1 bg-white hover:bg-zinc-100 text-zinc-800 rounded-lg text-xs font-bold cursor-pointer border border-zinc-300"
+                        >
+                          {cfg.label} QR
+                        </button>
+                      ) : null;
+                    })}
+                    {splitLegs.length < maxLegs && (
                       <button
                         type="button"
                         onClick={handleAddSplitLeg}
@@ -1030,8 +1012,8 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
                           onChange={(e) => handleSplitLegChange(idx, 'method', e.target.value)}
                           className="px-2.5 py-1.5 bg-white border border-zinc-300 rounded-lg text-xs font-bold cursor-pointer"
                         >
-                          {LEG_METHODS.map((m) => (
-                            <option key={m} value={m}>{m === 'GCASH' ? 'GCash' : 'Cash'}</option>
+                          {enabledMethods.map((m) => (
+                            <option key={m.id} value={m.id}>{m.label}</option>
                           ))}
                         </select>
                         <input
@@ -1055,19 +1037,22 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
                             Fill Rem.
                           </button>
                         )}
-                        {leg.method !== 'CASH' && (
-                          <input
-                            type="text"
-                            minLength={4}
-                            maxLength={60}
-                            placeholder="Ref # (4-60 chars)"
-                            value={leg.reference_number}
-                            onChange={(e) => handleSplitLegChange(idx, 'reference_number', e.target.value)}
-                            className="flex-1 px-2.5 py-1.5 bg-white border border-zinc-300 rounded-lg text-xs font-medium"
-                            required
-                          />
-                        )}
-                        {leg.method === 'GCASH' && (
+                        {methodCfg(leg.method)?.type !== 'CASH' && (() => {
+                          const cfg = methodCfg(leg.method);
+                          return (
+                            <input
+                              type="text"
+                              inputMode={cfg?.ref_numeric ? 'numeric' : undefined}
+                              maxLength={cfg?.ref_max || 60}
+                              placeholder={cfg?.requires_reference ? `Ref # (${cfg.ref_min === cfg.ref_max ? cfg.ref_min : `${cfg.ref_min}-${cfg.ref_max}`}${cfg.ref_numeric ? ' digits' : ' chars'})` : 'Ref # (optional)'}
+                              value={leg.reference_number}
+                              onChange={(e) => handleSplitLegChange(idx, 'reference_number', cfg?.ref_numeric ? e.target.value.replace(/\D/g, '') : e.target.value)}
+                              className="flex-1 px-2.5 py-1.5 bg-white border border-zinc-300 rounded-lg text-xs font-medium"
+                              required={Boolean(cfg?.requires_reference)}
+                            />
+                          );
+                        })()}
+                        {leg.method === 'GCASH' && canUseFeature('POS.GCashOCR') && (
                           <label className="px-2.5 py-1.5 bg-zinc-900 hover:bg-black text-white rounded-lg text-[11px] font-bold cursor-pointer text-center shrink-0">
                             <span>{legOcrScanningIdx === idx ? 'Scanning...' : 'Scan OCR'}</span>
                             <input
@@ -1144,22 +1129,22 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
         </form>
       </div>
     </div>
-    {qrPreviewOpen && gcashWalletConfig?.qr_image_url && (
+    {previewCfg?.qr_image_url && (
       <div
         className="fixed inset-0 z-[99995] bg-black/80 flex flex-col items-center justify-center p-4 gap-4"
         onClick={() => setQrPreviewOpen(false)}
         role="dialog"
         aria-modal="true"
-        aria-label="GCash QR code, enlarged"
+        aria-label={`${previewCfg.label} QR code, enlarged`}
       >
         <img
-          src={gcashWalletConfig.qr_image_url}
-          alt="GCash Store QR"
+          src={previewCfg.qr_image_url}
+          alt={`${previewCfg.label} Store QR`}
           className="max-h-[75vh] max-w-full w-auto bg-white rounded-2xl p-3 object-contain"
         />
         <div className="text-white text-center">
-          {gcashWalletConfig.account_name && <div className="text-sm font-bold">{gcashWalletConfig.account_name}</div>}
-          {gcashWalletConfig.account_number && <div className="text-sm font-mono">{gcashWalletConfig.account_number}</div>}
+          {previewCfg.account_name && <div className="text-sm font-bold">{previewCfg.account_name}</div>}
+          {previewCfg.account_number && <div className="text-sm font-mono">{previewCfg.account_number}</div>}
         </div>
         <button
           type="button"

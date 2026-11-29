@@ -1,7 +1,7 @@
 import React, { useState, useEffect, Suspense, lazy, useCallback, useMemo } from 'react';
 import { pingUserActivity } from '../../api/authApi';
 import { getCurrentUser } from '../../utils/authUtils';
-import { canAccess, getUserPermissions, setDisabledFeatures } from '../../utils/permissions';
+import { canAccess, getUserPermissions, setFeatureConfig, setFeatureLoadError, useFeatureStore, getFeatureStore } from '../../utils/permissions';
 import { getFeatureSwitches } from '../../api/featuresApi';
 
 import Navbar from '../../components/Navbar';
@@ -67,14 +67,23 @@ const resolveInitialRoute = (user, defaultTab) => {
 };
 
 const Dashboard = () => {
-  // canAccess() reads the owner's feature switches, so load them before anything renders.
-  const [featuresReady, setFeaturesReady] = useState(false);
-  useEffect(() => {
+  // canAccess() reads the owner's feature switches. Fails closed: nothing renders until they load,
+  // and a load failure shows a Retry screen instead of exposing every tab.
+  const { loaded: featuresReady, error: featuresError, version: featuresVersion } = useFeatureStore();
+  const loadFeatures = useCallback(() => {
     getFeatureSwitches()
-      .then((r) => setDisabledFeatures(r.disabled))
-      .catch(() => { /* only some features are enforced server-side; on failure nothing is hidden client-side */ })
-      .finally(() => setFeaturesReady(true));
+      .then((r) => setFeatureConfig({ disabled: r.disabled, hidden: r.hidden, subFeatures: r.subFeatures }))
+      .catch((e) => setFeatureLoadError(e));
   }, []);
+  useEffect(() => {
+    loadFeatures();
+    window.addEventListener('focus', loadFeatures);
+    window.addEventListener('features:updated', loadFeatures);
+    return () => {
+      window.removeEventListener('focus', loadFeatures);
+      window.removeEventListener('features:updated', loadFeatures);
+    };
+  }, [loadFeatures]);
 
   const user = useMemo(() => getCurrentUser() || {}, []);
   const getDefaultTab = useCallback(() => {
@@ -85,14 +94,24 @@ const Dashboard = () => {
     return allowed[0] || 'POS';
   }, [user]);
 
-  const initialRoute = useMemo(() => resolveInitialRoute(user, getDefaultTab()), [user, getDefaultTab]);
-  const [activeTab, setActiveTab] = useState(initialRoute.tab);
-  const [activeSubTab, setActiveSubTab] = useState(initialRoute.subTab);
+  // Initial route is computed once, after switches load (resolved in the effect below).
+  const [activeTab, setActiveTab] = useState(null);
+  const [activeSubTab, setActiveSubTab] = useState(null);
+  const routeResolved = React.useRef(false);
+  useEffect(() => {
+    if (!featuresReady || routeResolved.current) return;
+    routeResolved.current = true;
+    const r = resolveInitialRoute(user, getDefaultTab());
+    setActiveTab(r.tab);
+    setActiveSubTab(r.subTab);
+  }, [featuresReady, user, getDefaultTab]);
   const [poQueue, setPoQueue] = useState([]);
 
-  const isAuthorized = useCallback((tab) => canAccess(user, tab), [user]);
+  // featuresVersion makes this callback (and everything derived) refresh when switches change.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const isAuthorized = useCallback((tab) => canAccess(user, tab), [user, featuresVersion]);
   const defaultTab = getDefaultTab();
-  const effectiveTab = isAuthorized(activeTab)
+  const effectiveTab = activeTab && isAuthorized(activeTab)
     ? activeTab
     : (isAuthorized(defaultTab) ? defaultTab : null);
   const effectiveSubTab =
@@ -196,8 +215,12 @@ const Dashboard = () => {
     if (!effectiveTab) {
       return (
         <div className="p-8 flex-1 bg-gray-50">
-          <h2 className="text-lg font-bold text-zinc-900 m-0">No pages assigned</h2>
-          <p className="text-sm text-zinc-500 mt-1 m-0">Ask an administrator to grant access to this account.</p>
+          <h2 className="text-lg font-bold text-zinc-900 m-0">No pages available</h2>
+          <p className="text-sm text-zinc-500 mt-1 m-0">
+            {(getFeatureStore().disabled.size > 0 || getFeatureStore().hidden.size > 0)
+              ? 'Features are turned off by the owner. Please check back later or contact the owner.'
+              : 'Ask an administrator to grant access to this account.'}
+          </p>
         </div>
       );
     }
@@ -264,7 +287,18 @@ const Dashboard = () => {
   const displayTab = effectiveTab || activeTab;
   const navActiveTab = effectiveSubTab ? `${displayTab}/${effectiveSubTab}` : displayTab;
 
-  if (!featuresReady) return <div className="w-full h-screen bg-[#f8fafc]" />;
+  if (featuresError && !featuresReady) {
+    return (
+      <div className="w-full h-screen bg-[#f8fafc] flex items-center justify-center p-6">
+        <div className="max-w-sm text-center">
+          <h2 className="text-lg font-bold text-zinc-900 m-0">Could not load feature settings</h2>
+          <p className="text-sm text-zinc-500 mt-1 mb-4">{featuresError.message || 'Please check your connection and try again.'}</p>
+          <button type="button" onClick={loadFeatures} className="px-4 py-2 rounded-lg bg-zinc-900 text-white text-sm font-medium cursor-pointer">Retry</button>
+        </div>
+      </div>
+    );
+  }
+  if (!featuresReady || activeTab === null) return <div className="w-full h-screen bg-[#f8fafc]" />;
 
   return (
     <div className="w-full h-screen bg-[#f8fafc] text-zinc-900 font-sans flex flex-col">

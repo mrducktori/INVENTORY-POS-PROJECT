@@ -39,13 +39,6 @@ export async function createSale(saleData) {
   }
 }
 
-export async function createPaymentIntent({ provider, amount }) {
-  return apiCall("/pos/payment-intent", {
-    method: "POST",
-    body: JSON.stringify({ provider, amount })
-  });
-}
-
 export async function voidOrRefundSale(saleId, payload) {
   return apiCall(`/pos/sales/${encodeURIComponent(saleId)}/void`, {
     method: "POST",

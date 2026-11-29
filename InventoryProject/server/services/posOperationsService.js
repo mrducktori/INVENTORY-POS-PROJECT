@@ -23,9 +23,10 @@ const MAX_SHIFTS_HISTORY = 200;
 const PIN_MAX_ATTEMPTS = 10;
 const PIN_WINDOW_MS = 5 * 60 * 1000;
 
-export const ALLOWED_METHODS = ["CASH", "GCASH", "SPLIT"];
-const SINGLE_PAYMENT_METHODS = ["CASH", "GCASH"];
-const NON_CASH_METHODS = ["GCASH"];
+// Ids are fixed by the sale_payments.method DB CHECK; owners only toggle/configure them.
+export const PAYMENT_METHOD_IDS = ["CASH", "GCASH", "MAYA", "QRPH", "CARD"];
+export const ALLOWED_METHODS = [...PAYMENT_METHOD_IDS, "SPLIT"];
+const EWALLET_METHODS = ["GCASH", "MAYA", "QRPH"];
 const QR_PROVIDERS = ["GCASH"];
 const ALLOWED_KDS_STATUSES = ["PENDING", "PREPARING", "READY", "SERVED", "CANCELLED"];
 
@@ -180,7 +181,16 @@ export const DEFAULT_POS_SETTINGS = {
     carrier_qty_per_order: 1,
     apply_to_takeout: true,
     apply_to_delivery: true
-  }
+  },
+  payment_methods: [
+    { id: "CASH", label: "Cash", type: "CASH", enabled: true, requires_reference: false, ref_min: 4, ref_max: 60, ref_numeric: false, account_name: "", account_number: "", qr_image_url: "", instructions: "" },
+    { id: "GCASH", label: "GCash", type: "EWALLET", enabled: true, requires_reference: true, ref_min: 13, ref_max: 13, ref_numeric: true, account_name: "CofTea Cafe", account_number: "", qr_image_url: "", instructions: "Scan QR or send to GCash number and enter the Reference #." },
+    { id: "MAYA", label: "Maya", type: "EWALLET", enabled: false, requires_reference: true, ref_min: 4, ref_max: 60, ref_numeric: false, account_name: "CofTea Cafe", account_number: "", qr_image_url: "", instructions: "Scan QR or send to Maya number and enter the Reference #." },
+    { id: "QRPH", label: "QR Ph", type: "EWALLET", enabled: false, requires_reference: true, ref_min: 4, ref_max: 60, ref_numeric: false, account_name: "CofTea Cafe", account_number: "", qr_image_url: "", instructions: "Scan QRPH code and enter the Reference #." },
+    { id: "CARD", label: "Card", type: "CARD", enabled: false, requires_reference: true, ref_min: 4, ref_max: 60, ref_numeric: false, account_name: "", account_number: "", qr_image_url: "", instructions: "Enter the card approval code." }
+  ],
+  allow_split: true,
+  max_split_legs: 2
 };
 
 const isSafeOptionalUrl = (val) => {
@@ -359,20 +369,52 @@ export const normalizePosSettings = (raw = {}, { strict = false } = {}) => {
   const rawWallets = src.ewallet_accounts && typeof src.ewallet_accounts === "object"
     ? src.ewallet_accounts
     : {};
+  const cleanUrl = (val, label) => {
+    const qrUrl = String(val ?? "").trim().slice(0, 500);
+    if (strict && !isSafeOptionalUrl(qrUrl)) {
+      throw createHttpError(400, `Invalid QR image URL for ${label}. Use an uploaded image or http(s) URL.`);
+    }
+    return isSafeOptionalUrl(qrUrl) ? qrUrl : "";
+  };
+
+  // payment_methods is authoritative; when absent (old saved data) seed e-wallets from the legacy keys.
+  const rawMethods = Array.isArray(src.payment_methods) ? src.payment_methods : null;
+  const payment_methods = DEFAULT_POS_SETTINGS.payment_methods.map((def) => {
+    const legacy = !rawMethods && rawWallets[def.id] && typeof rawWallets[def.id] === "object" ? rawWallets[def.id] : {};
+    const m = { ...legacy, ...(rawMethods?.find((x) => x && String(x.id).toUpperCase() === def.id) || {}) };
+    let refMin = Math.trunc(Number(m.ref_min ?? def.ref_min));
+    let refMax = Math.trunc(Number(m.ref_max ?? def.ref_max));
+    if (!Number.isFinite(refMin) || refMin < 1) refMin = def.ref_min;
+    if (!Number.isFinite(refMax) || refMax > 60 || refMax < 1) refMax = def.ref_max;
+    if (refMin > refMax) {
+      if (strict) throw createHttpError(400, `${def.id}: minimum reference length cannot exceed the maximum.`);
+      refMin = refMax;
+    }
+    const isCash = def.id === "CASH";
+    return {
+      id: def.id,
+      label: String(m.label ?? def.label).trim().slice(0, 30) || def.label,
+      type: def.type,
+      enabled: isCash ? true : (typeof m.enabled === "boolean" ? m.enabled : def.enabled),
+      requires_reference: isCash ? false : (typeof m.requires_reference === "boolean" ? m.requires_reference : def.requires_reference),
+      ref_min: refMin,
+      ref_max: refMax,
+      ref_numeric: typeof m.ref_numeric === "boolean" ? m.ref_numeric : def.ref_numeric,
+      account_name: String(m.account_name ?? def.account_name).trim().slice(0, 100),
+      account_number: String(m.account_number ?? def.account_number).trim().slice(0, 40),
+      qr_image_url: cleanUrl(m.qr_image_url ?? def.qr_image_url, def.id),
+      instructions: String(m.instructions ?? def.instructions).trim().slice(0, 250)
+    };
+  });
+  const allow_split = typeof src.allow_split === "boolean" ? src.allow_split : DEFAULT_POS_SETTINGS.allow_split;
+  const legs = Math.trunc(Number(src.max_split_legs ?? DEFAULT_POS_SETTINGS.max_split_legs));
+  const max_split_legs = Number.isFinite(legs) ? Math.min(5, Math.max(2, legs)) : DEFAULT_POS_SETTINGS.max_split_legs;
+
+  // Legacy mirror for the current client; payment_methods wins.
   const ewallet_accounts = {};
   for (const prov of QR_PROVIDERS) {
-    const def = DEFAULT_POS_SETTINGS.ewallet_accounts[prov];
-    const w = rawWallets[prov] && typeof rawWallets[prov] === "object" ? rawWallets[prov] : {};
-    const qrUrl = String(w.qr_image_url ?? def.qr_image_url).trim().slice(0, 500);
-    if (strict && !isSafeOptionalUrl(qrUrl)) {
-      throw createHttpError(400, `Invalid QR image URL for ${prov}. Use an uploaded image or http(s) URL.`);
-    }
-    ewallet_accounts[prov] = {
-      account_name: String(w.account_name ?? def.account_name).trim().slice(0, 100),
-      account_number: String(w.account_number ?? def.account_number).trim().slice(0, 40),
-      qr_image_url: isSafeOptionalUrl(qrUrl) ? qrUrl : "",
-      instructions: String(w.instructions ?? def.instructions).trim().slice(0, 250)
-    };
+    const { account_name, account_number, qr_image_url, instructions } = payment_methods.find((p) => p.id === prov);
+    ewallet_accounts[prov] = { account_name, account_number, qr_image_url, instructions };
   }
 
   const rawPkg = src.takeout_packaging && typeof src.takeout_packaging === "object"
@@ -396,7 +438,10 @@ export const normalizePosSettings = (raw = {}, { strict = false } = {}) => {
     discount_types,
     statutory_unlocked,
     ewallet_accounts,
-    takeout_packaging
+    takeout_packaging,
+    payment_methods,
+    allow_split,
+    max_split_legs
   };
 };
 
@@ -434,6 +479,24 @@ export const updatePosSettings = async (payload, actingUser) => {
     // are discarded in favour of what is already saved.
     const unlocked = isOwner && typeof body.statutory_unlocked === "boolean" ? body.statutory_unlocked : current.statutory_unlocked;
     body.statutory_unlocked = unlocked;
+
+    // An older client does not send payment_methods: keep the saved ones, applying its GCash edits.
+    if (!Array.isArray(body.payment_methods)) {
+      const g = body.ewallet_accounts?.GCASH;
+      body.payment_methods = current.payment_methods.map((m) => (m.id === "GCASH" && g && typeof g === "object" ? { ...m, ...g } : m));
+    } else {
+      // A partial list must not reset the methods it omits back to defaults.
+      const sent = new Map(body.payment_methods.map((m) => [m?.id, m]));
+      body.payment_methods = current.payment_methods.map((m) => (sent.has(m.id) ? { ...m, ...sent.get(m.id) } : m));
+    }
+    if (typeof body.allow_split !== "boolean") body.allow_split = current.allow_split;
+    if (body.max_split_legs === undefined) body.max_split_legs = current.max_split_legs;
+    // Owner decision: only the Owner turns payment methods and split rules on or off.
+    if (!isOwner) {
+      body.payment_methods = current.payment_methods;
+      body.allow_split = current.allow_split;
+      body.max_split_legs = current.max_split_legs;
+    }
 
     const normalized = normalizePosSettings(body, { strict: true });
     if (!isOwner) {
@@ -784,18 +847,35 @@ export const validateAndNormalizePayments = ({
   amount_received = 0,
   transaction_reference = "",
   payments = null,
-  finalTotal = 0
+  finalTotal = 0,
+  posSettings = null
 }) => {
+  const settings = normalizePosSettings(posSettings || DEFAULT_POS_SETTINGS);
+  const cfg = Object.fromEntries(settings.payment_methods.map((m) => [m.id, m]));
   const method = String(payment_method || "CASH").trim().toUpperCase();
   if (!ALLOWED_METHODS.includes(method)) {
     throw createHttpError(400, `Unsupported payment method "${payment_method}".`);
   }
+  const assertEnabled = (id) => {
+    if (!cfg[id]?.enabled) throw createHttpError(400, `${cfg[id]?.label || id} payments are not accepted.`);
+  };
+  // Reference rules come from the owner's settings for that method.
+  const cleanReference = (id, raw) => {
+    const c = cfg[id];
+    const label = `${c.label} reference number`;
+    // GCash shows references as "0012 345 678901"; strip spaces before the digit and length rules.
+    const input = c.ref_numeric ? String(raw ?? "").replace(/\s+/g, "") : raw ?? "";
+    const ref = validateTextLength(input, { label, min: c.ref_min, max: c.ref_max, required: true });
+    if (c.ref_numeric && !/^\d+$/.test(ref)) throw createHttpError(400, `${label} must contain digits only.`);
+    return ref;
+  };
 
   const targetTotal = Math.max(0, round2(finalTotal));
 
   if (method === "SPLIT") {
-    if (!Array.isArray(payments) || payments.length < 2 || payments.length > 4) {
-      throw createHttpError(400, "Split payment requires between 2 and 4 payment legs.");
+    if (!settings.allow_split) throw createHttpError(400, "Split payments are not accepted.");
+    if (!Array.isArray(payments) || payments.length < 2 || payments.length > settings.max_split_legs) {
+      throw createHttpError(400, `Split payment requires between 2 and ${settings.max_split_legs} payment legs.`);
     }
 
     const normalizedLegs = [];
@@ -804,9 +884,10 @@ export const validateAndNormalizePayments = ({
 
     for (const leg of payments) {
       const legMethod = String(leg?.method || "").trim().toUpperCase();
-      if (!SINGLE_PAYMENT_METHODS.includes(legMethod)) {
+      if (!PAYMENT_METHOD_IDS.includes(legMethod)) {
         throw createHttpError(400, `Invalid split payment leg method "${leg?.method}".`);
       }
+      assertEnabled(legMethod);
 
       const legAmount = validateNumberBound(leg?.amount, {
         label: `${legMethod} split amount`,
@@ -816,13 +897,9 @@ export const validateAndNormalizePayments = ({
       });
 
       let ref = null;
-      if (NON_CASH_METHODS.includes(legMethod)) {
-        ref = validateTextLength(leg?.reference_number ?? leg?.reference ?? "", {
-          label: `${legMethod} reference number`,
-          min: 4,
-          max: 60,
-          required: true
-        });
+      if (legMethod !== "CASH") {
+        const raw = leg?.reference_number ?? leg?.reference ?? "";
+        ref = cfg[legMethod].requires_reference ? cleanReference(legMethod, raw) : (String(raw).trim().slice(0, 60) || null);
         nonCashSum = round2(nonCashSum + legAmount);
       }
 
@@ -853,19 +930,17 @@ export const validateAndNormalizePayments = ({
     };
   }
 
-  if (NON_CASH_METHODS.includes(method)) {
-    const cleanRef = validateTextLength(transaction_reference, {
-      label: `${method} reference number`,
-      min: 4,
-      max: 60,
-      required: true
-    });
+  assertEnabled(method);
+  if (method !== "CASH") {
+    const cleanRef = cfg[method].requires_reference
+      ? cleanReference(method, transaction_reference)
+      : String(transaction_reference ?? "").trim().slice(0, 60);
     return {
       payment_method: method,
       amount_received: targetTotal,
       change_amount: 0,
       transaction_reference: cleanRef,
-      payments: [{ method, amount: targetTotal, reference_number: cleanRef }]
+      payments: [{ method, amount: targetTotal, reference_number: cleanRef || null }]
     };
   }
 
@@ -889,34 +964,6 @@ export const validateAndNormalizePayments = ({
     change_amount: changeAmount,
     transaction_reference: "",
     payments: [{ method: "CASH", amount: round2(received), reference_number: null }]
-  };
-};
-
-export const generateQrPaymentIntent = ({ provider, amount }) => {
-  const prov = String(provider || "").trim().toUpperCase();
-  if (!QR_PROVIDERS.includes(prov)) {
-    throw createHttpError(400, "QR payment provider must be GCASH.");
-  }
-  const amt = round2(
-    validateNumberBound(amount, {
-      label: "QR payment amount",
-      min: 0.01,
-      max: 1000000,
-      allowZero: false
-    })
-  );
-  const intent_id = `QRI-${crypto.randomUUID().replace(/-/g, "").slice(0, 10).toUpperCase()}`;
-  const expires_at = new Date(Date.now() + 15 * 60 * 1000).toISOString();
-  const mode = process.env.PAYMENT_WEBHOOK_SECRET ? "LIVE_WEBHOOK" : "MANUAL_REFERENCE_VERIFICATION";
-  const qr_payload = `COFTEA|${prov}|${intent_id}|PHP|${amt.toFixed(2)}|${expires_at}`;
-
-  return {
-    intent_id,
-    provider: prov,
-    amount: amt,
-    qr_payload,
-    mode,
-    expires_at
   };
 };
 
@@ -950,9 +997,9 @@ export const hashCheckoutPayload = (body = {}) => {
   return crypto.createHash("sha256").update(JSON.stringify(canon)).digest("hex");
 };
 
-// Rejects a GCash reference already used by a non-voided sale. Call after validateAndNormalizePayments, before createSale.
-export const assertGcashReferencesUnused = async (payments = []) => {
-  const refs = [...new Set(payments.filter((p) => p?.method === "GCASH" && p.reference_number).map((p) => p.reference_number))];
+// Rejects an e-wallet (GCash/Maya/QRPH, not card) reference already used by a non-voided sale. Call after validateAndNormalizePayments, before createSale.
+export const assertEwalletReferencesUnused = async (payments = []) => {
+  const refs = [...new Set(payments.filter((p) => EWALLET_METHODS.includes(p?.method) && p.reference_number).map((p) => p.reference_number))];
   const dead = ["VOIDED", "REFUNDED", "RETURNED"];
   for (const ref of refs) {
     const [{ data: pays, error: pErr }, { data: direct, error: dErr }] = await Promise.all([
@@ -967,7 +1014,7 @@ export const assertGcashReferencesUnused = async (payments = []) => {
       : { data: [], error: null };
     if (lErr) throw lErr;
     if ([...(direct || []), ...(linked || [])].some((s) => !dead.includes(String(s.status || "").toUpperCase()))) {
-      throw createHttpError(409, `GCash reference "${ref}" was already used on another sale.`);
+      throw createHttpError(409, `Reference "${ref}" was already used on another sale.`);
     }
   }
 };
@@ -1711,7 +1758,6 @@ export const aggregateShiftReading = ({
       else if (m === "MAYA") mayaSales = round2(mayaSales + amount);
       else if (m === "CARD") cardSales = round2(cardSales + amount);
       else if (m === "QRPH") qrphSales = round2(qrphSales + amount);
-      else cashSales = round2(cashSales + amount);
     }
   }
 

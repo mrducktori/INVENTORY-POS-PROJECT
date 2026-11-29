@@ -4,6 +4,7 @@ import * as forecastService from "../services/forecastService.js";
 import * as extraSuppliesService from "../services/extraSuppliesService.js";
 import * as ocrService from "../services/ocrService.js";
 import * as cmsService from "../services/cmsService.js";
+import { getDisabledFeatures, isFeatureOff } from "../services/featureService.js";
 import { logAudit } from "../utils/auditHelper.js";
 
 // End-of-day totals feed the forecast; a failed refresh must never fail the sale/shift action.
@@ -128,6 +129,11 @@ export const createSale = async (req, res) => {
       req.user.id,
       async () => {
         const posSettings = await posOperationsService.getPosSettings();
+        // Senior/PWD discounts are statutory and never switchable; only promo codes and custom discounts are.
+        const offFeatures = await getDisabledFeatures();
+        const featureOff = (msg) => Object.assign(new Error(msg), { status: 403, featureDisabled: true });
+        if (String(promo_code ?? "").trim() && isFeatureOff(offFeatures, "POS.Promos")) throw featureOff("Promo codes have been turned off by the owner.");
+        if (String(discount_type || "").trim().toUpperCase() === "CUSTOM" && isFeatureOff(offFeatures, "POS.CustomDiscount")) throw featureOff("Custom discounts have been turned off by the owner.");
         const { subtotal, itemPrices } = await posOperationsService.computeAuthoritativeSubtotal(cart);
         // Same gate as void/refund: custom discounts need a manager PIN from any cashier.
         if (String(discount_type || "").trim().toUpperCase() === "CUSTOM") {
@@ -154,9 +160,10 @@ export const createSale = async (req, res) => {
           amount_received,
           transaction_reference,
           payments,
-          finalTotal: discountResult.final_total
+          finalTotal: discountResult.final_total,
+          posSettings
         });
-        await posOperationsService.assertGcashReferencesUnused(paymentResult.payments);
+        await posOperationsService.assertEwalletReferencesUnused(paymentResult.payments);
 
         // Price, size and add-on data all come from the server catalog, never the client payload.
         const authoritativeCart = cart.map((item, idx) => ({
@@ -249,18 +256,6 @@ export const createSale = async (req, res) => {
       sale,
       deduplicated
     });
-  } catch (err) {
-    res.status(err.status || 500).json({ error: err.message });
-  }
-};
-
-export const createPaymentIntent = async (req, res) => {
-  try {
-    const intent = posOperationsService.generateQrPaymentIntent({
-      provider: req.body?.provider,
-      amount: req.body?.amount
-    });
-    res.json(intent);
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message });
   }

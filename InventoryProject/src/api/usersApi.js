@@ -38,13 +38,6 @@ export const deleteUser = async (id, confirmPassword) => {
   });
 };
 
-export const saveNavPrefs = async (hiddenSections) => {
-  return apiCall('/users/me/nav-prefs', {
-    method: 'PUT',
-    body: JSON.stringify({ hidden_nav_sections: hiddenSections })
-  });
-};
-
 export const getEmployeeShifts = async (date) => {
   const params = date ? `?date=${date}` : '';
   return apiCall(`/users/shifts${params}`);

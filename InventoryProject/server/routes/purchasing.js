@@ -26,15 +26,15 @@ router.patch("/purchase-orders/:id", requireAuth, requireCafeRole, requirePoFeat
 router.put("/:id/proposals/respond", requireAuth, requireCafeRole, requirePoFeature, requirePermission("PurchaseOrders"), purchasingController.respondToSupplierProposal);
 
 // Suppliers can only see their own POs
-router.get("/my-orders", requireAuth, requireRole('Supplier'), purchasingController.getSupplierOwnOrders);
+router.get("/my-orders", requireAuth, requireRole('Supplier'), requirePoFeature, purchasingController.getSupplierOwnOrders);
 // Suppliers can update the status of their own POs (Accept, Decline, To Be Delivered)
-router.put("/my-orders/:id/status", requireAuth, requireRole('Supplier'), purchasingController.updateSupplierOrderStatus);
-router.patch("/my-orders/:id/status", requireAuth, requireRole('Supplier'), purchasingController.updateSupplierOrderStatus);
-router.patch("/my-orders/:id", requireAuth, requireRole('Supplier'), purchasingController.updateSupplierOrderStatus);
+router.put("/my-orders/:id/status", requireAuth, requireRole('Supplier'), requirePoFeature, purchasingController.updateSupplierOrderStatus);
+router.patch("/my-orders/:id/status", requireAuth, requireRole('Supplier'), requirePoFeature, purchasingController.updateSupplierOrderStatus);
+router.patch("/my-orders/:id", requireAuth, requireRole('Supplier'), requirePoFeature, purchasingController.updateSupplierOrderStatus);
 // Suppliers submit item-by-item availability, proposed dates, and reasons
-router.put("/my-orders/:id/item-responses", requireAuth, requireRole('Supplier'), purchasingController.submitSupplierItemResponses);
+router.put("/my-orders/:id/item-responses", requireAuth, requireRole('Supplier'), requirePoFeature, purchasingController.submitSupplierItemResponses);
 // Suppliers encode batch expiration dates prior to dispatch
-router.put("/my-orders/:id/item-expiries", requireAuth, requireRole('Supplier'), purchasingController.saveSupplierItemExpiries);
+router.put("/my-orders/:id/item-expiries", requireAuth, requireRole('Supplier'), requirePoFeature, purchasingController.saveSupplierItemExpiries);
 // Suppliers can view and update their own catalog pricing
 router.get("/my-catalog", requireAuth, requireRole('Supplier'), purchasingController.getSupplierOwnCatalog);
 router.put("/my-catalog/prices", requireAuth, requireRole('Supplier'), purchasingController.updateSupplierOwnCatalog);
