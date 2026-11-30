@@ -145,6 +145,27 @@ export async function addSupplierCatalogItem(payload) {
   });
 }
 
+/** Supplier: withdraw (or dismiss) one of their own new-product requests. */
+export async function cancelMaterialRequest(id) {
+  return apiCall(`/purchasing/my-catalog/requests/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+/** Shop: new raw materials suppliers asked to add, waiting for approval. */
+export async function getMaterialRequests() {
+  return apiCall("/purchasing/material-requests", { method: "GET" });
+}
+
+export async function approveMaterialRequest(id) {
+  return apiCall(`/purchasing/material-requests/${encodeURIComponent(id)}/approve`, { method: "POST" });
+}
+
+export async function rejectMaterialRequest(id, reason) {
+  return apiCall(`/purchasing/material-requests/${encodeURIComponent(id)}/reject`, {
+    method: "POST",
+    body: JSON.stringify({ reason })
+  });
+}
+
 export async function removeSupplierCatalogItem(ingredientId) {
   return apiCall(`/purchasing/my-catalog/items/${encodeURIComponent(ingredientId)}`, {
     method: "DELETE"

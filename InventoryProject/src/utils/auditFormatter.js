@@ -50,6 +50,9 @@ const ACTION_LABELS = {
   SUPPLIER_CATALOG_PRICES_UPDATED: 'Supplier Prices Updated',
   SUPPLIER_CATALOG_ITEM_ADDED: 'Supplier Item Added',
   SUPPLIER_CATALOG_ITEM_REMOVED: 'Supplier Item Removed',
+  SUPPLIER_MATERIAL_REQUESTED: 'Supplier Requested New Material',
+  SUPPLIER_MATERIAL_APPROVED: 'Supplier Material Approved',
+  SUPPLIER_MATERIAL_REJECTED: 'Supplier Material Rejected',
   SUPPLIER_PRICE_UPDATES_READ: 'Supplier Price Alerts Viewed',
   SHIFT_OPENED: 'Shift Opened',
   SHIFT_Z_READING_CLOSED: 'Shift Closed (Z-Reading)',
@@ -316,6 +319,12 @@ export const formatAuditDescription = (action, rawDetails) => {
         : 'a catalog item';
       return `${d.supplier_name || 'Supplier'} added ${itemLabel} to their catalog.`;
     }
+    case 'SUPPLIER_MATERIAL_REQUESTED':
+      return `${d.supplier_name || 'Supplier'} asked to add "${d.item_name || 'a new material'}" (${formatCurrency(d.price || 0)}${d.unit ? ` / ${d.unit}` : ''}). Waiting for approval.`;
+    case 'SUPPLIER_MATERIAL_APPROVED':
+      return `Approved "${d.item_name || 'a new material'}" from ${d.supplier_name || 'a supplier'}; it is now a raw material.`;
+    case 'SUPPLIER_MATERIAL_REJECTED':
+      return `Rejected "${d.item_name || 'a new material'}" from ${d.supplier_name || 'a supplier'}${d.reason ? `: ${d.reason}` : '.'}`;
     case 'SUPPLIER_CATALOG_ITEM_REMOVED': {
       const removed = Array.isArray(d.removed_items) ? d.removed_items[0] : null;
       const itemLabel = removed?.ingredient_name ? `"${removed.ingredient_name}"` : 'a catalog item';

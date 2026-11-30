@@ -3,7 +3,8 @@ import {
   getSupplierOwnCatalog,
   updateSupplierOwnCatalog,
   addSupplierCatalogItem,
-  removeSupplierCatalogItem
+  removeSupplierCatalogItem,
+  cancelMaterialRequest
 } from '../../../../api/purchasingApi';
 import Pagination from '../../../../components/shared/Pagination';
 import { TableSkeleton } from '../../../../components/shared/SkeletonLoader';
@@ -191,8 +192,10 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
     try {
       setAddingItem(true);
       const res = await addSupplierCatalogItem(payload);
-      const addedName = res?.added_item?.ingredient_name || 'item';
-      setSuccessMsg(`Added "${addedName}" to your catalog. The shop has been notified.`);
+      const addedName = res?.added_item?.ingredient_name || res?.request?.name || 'item';
+      setSuccessMsg(res?.pending
+        ? `"${addedName}" was sent to the shop for approval. It joins your catalog once approved.`
+        : `Added "${addedName}" to your catalog. The shop has been notified.`);
       resetAddForm();
       setShowAddForm(false);
       await loadCatalog();
@@ -224,6 +227,16 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
       setError(err.message || 'Failed to remove item from your catalog.');
     } finally {
       setRemovingId(null);
+    }
+  };
+
+  const handleCancelRequest = async (id) => {
+    setError('');
+    try {
+      await cancelMaterialRequest(id);
+      await loadCatalog();
+    } catch (err) {
+      setError(err.message || 'Could not remove that request.');
     }
   };
 
@@ -481,6 +494,29 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
         </div>
       )}
 
+      {(catalog?.material_requests || []).length > 0 && (
+        <div className="bg-white border border-amber-200 rounded-2xl p-4 shadow-xs space-y-2">
+          <h3 className="m-0 text-xs font-extrabold text-zinc-900 uppercase tracking-wider">Your new product requests</h3>
+          {catalog.material_requests.map((r) => (
+            <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+              <div>
+                <span className="font-bold text-zinc-900">{r.name}</span>
+                <span className="text-zinc-500"> · {r.purchase_unit} · ₱{Number(r.price || 0).toLocaleString()}</span>
+                {r.status === 'REJECTED' && r.reject_reason && <div className="text-xs text-rose-700">Reason: {r.reject_reason}</div>}
+              </div>
+              <div className="flex items-center gap-2">
+                <span className={`px-2 py-0.5 rounded-md text-[11px] font-bold uppercase ${r.status === 'REJECTED' ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-800'}`}>
+                  {r.status === 'REJECTED' ? 'Rejected' : 'Waiting for approval'}
+                </span>
+                <button type="button" onClick={() => handleCancelRequest(r.id)} className="text-xs font-bold text-zinc-600 hover:text-zinc-900 underline cursor-pointer bg-transparent border-none">
+                  {r.status === 'REJECTED' ? 'Dismiss' : 'Withdraw'}
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
       <div className="bg-white border border-gray-200 rounded-2xl p-5 shadow-xs flex flex-col gap-4">
         <div className="flex flex-col lg:flex-row justify-between items-stretch lg:items-center gap-3">
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 flex-1">
@@ -691,7 +727,7 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
             <div>
               <h3 className="m-0 text-sm font-extrabold text-zinc-900 uppercase tracking-wider">Add Product to Supply Catalog</h3>
               <p className="m-0 text-xs text-zinc-500 mt-0.5">
-                Pick a material the shop already tracks, or introduce a new product you sell.
+                Pick a material the shop already tracks, or suggest a new product you sell (the shop must approve it first).
               </p>
             </div>
             <div className="inline-flex p-1 bg-zinc-100 rounded-xl border border-zinc-200 gap-1 text-xs">

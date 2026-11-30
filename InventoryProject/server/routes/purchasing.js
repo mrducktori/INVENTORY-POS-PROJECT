@@ -40,5 +40,13 @@ router.get("/my-catalog", requireAuth, requireRole('Supplier'), requirePoFeature
 router.put("/my-catalog/prices", requireAuth, requireRole('Supplier'), requirePoFeature, purchasingController.updateSupplierOwnCatalog);
 router.post("/my-catalog/items", requireAuth, requireRole('Supplier'), requirePoFeature, purchasingController.addSupplierCatalogItem);
 router.delete("/my-catalog/items/:ingredientId", requireAuth, requireRole('Supplier'), requirePoFeature, purchasingController.removeSupplierCatalogItem);
+// A supplier can withdraw their own raw-material request (pending or rejected).
+router.delete("/my-catalog/requests/:id", requireAuth, requireRole('Supplier'), requirePoFeature, purchasingController.cancelMaterialRequest);
+
+// Shop side: review raw materials suppliers asked to add (approving creates the raw material).
+const requireMaterialReviewer = [requireAuth, requireRole("Owner", "Admin", "Custom"), requireFeature("ManageRawMaterials"), requirePermission("ManageRawMaterials")];
+router.get("/material-requests", ...requireMaterialReviewer, purchasingController.getMaterialRequests);
+router.post("/material-requests/:id/approve", ...requireMaterialReviewer, purchasingController.approveMaterialRequest);
+router.post("/material-requests/:id/reject", ...requireMaterialReviewer, purchasingController.rejectMaterialRequest);
 
 export default router;

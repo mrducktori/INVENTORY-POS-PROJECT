@@ -2,6 +2,7 @@ import { supabase } from "../config/supabaseClient.js";
 import { logAudit } from "../utils/auditHelper.js";
 import { getManilaDate, getManilaDateOnly } from "../utils/dateUtils.js";
 import { LIMITS, validateNumberBound, validateTextLength } from "../utils/validationHelper.js";
+import { randomUUID } from "node:crypto";
 import * as batchService from "./batchService.js";
 
 const PO_EXPIRIES_STORE_KEY = "po_item_expiries_store";
@@ -34,6 +35,31 @@ const savePoItemExpiriesMap = async (map) => {
     );
   if (error) throw error;
 };
+
+// Raw materials a supplier asks to add to the shop's inventory wait here until Owner/Admin approves them.
+// shortcut: a JSON store row (like the PO expiries), not a table; move to a table if requests ever need querying or reporting.
+const MATERIAL_REQUESTS_KEY = "supplier_material_requests_store";
+const MAX_MATERIAL_REQUESTS = 200;
+const httpErr = (status, message) => Object.assign(new Error(message), { status });
+
+const getMaterialRequests = async () => {
+  const { data, error } = await supabase.from("cms_content").select("description").eq("section_key", MATERIAL_REQUESTS_KEY).maybeSingle();
+  // Throw (never return []): the save path writes this list back and would wipe every request.
+  if (error) throw error;
+  const parsed = JSON.parse(data?.description || "[]");
+  return Array.isArray(parsed) ? parsed : [];
+};
+
+// Read-modify-write under the store lock so two requests/reviews cannot overwrite each other.
+const updateMaterialRequests = (fn) => withPoLock(`store:${MATERIAL_REQUESTS_KEY}`, async () => {
+  const list = await getMaterialRequests();
+  const result = await fn(list);
+  const { error } = await supabase
+    .from("cms_content")
+    .upsert({ section_key: MATERIAL_REQUESTS_KEY, title: "Supplier Material Requests", description: JSON.stringify(list) }, { onConflict: "section_key" });
+  if (error) throw error;
+  return result;
+});
 
 /** Overdue only when expected_date is before Manila today AND at least 24h after creation. */
 export const isPurchaseOrderOverdue = (po, nowMs = Date.now()) => {
@@ -1563,7 +1589,40 @@ export const getSupplierOwnCatalogForUser = async (user) => {
 
   const offeredIds = new Set((data?.supplier_ingredients || []).map((si) => String(si.ingredient_id)));
   const available_ingredients = (allIngs || []).filter((ing) => !offeredIds.has(String(ing.id)));
-  return { ...data, available_ingredients };
+  const material_requests = (await getMaterialRequests().catch(() => []))
+    .filter((r) => String(r.supplier_id) === String(supplierId));
+  return { ...data, available_ingredients, material_requests };
+};
+
+const findActiveIngredientByName = async (cleanName) => {
+  const { data, error } = await supabase.from('ingredients').select('id, name').eq('is_archived', false);
+  if (error) throw error;
+  return (data || []).find((x) => String(x.name || '').trim().replace(/\s+/g, ' ').toLowerCase() === cleanName.toLowerCase());
+};
+
+const insertIngredientRow = async (f) => {
+  const unitCost = f.price > 0 ? Math.round((f.price / f.conversion_factor) * 10000) / 10000 : 0;
+  const { data, error } = await supabase
+    .from('ingredients')
+    .insert([{
+      name: f.name,
+      category: f.category,
+      unit: f.unit,
+      stock_quantity: 0,
+      low_stock_alert: 0,
+      purchase_unit: f.purchase_unit,
+      conversion_factor: f.conversion_factor,
+      cost_per_purchase_unit: f.price,
+      unit_cost: unitCost,
+      is_archived: false
+    }])
+    .select('id, name, unit, category, purchase_unit, conversion_factor')
+    .single();
+  if (error) {
+    if (error.code === '23505') throw httpErr(409, `"${f.name}" already exists in the store catalog.`);
+    throw error;
+  }
+  return data;
 };
 
 export const addSupplierCatalogItemForUser = async (user, body = {}) => {
@@ -1581,106 +1640,54 @@ export const addSupplierCatalogItemForUser = async (user, body = {}) => {
     .select('id, name')
     .eq('id', supplierId)
     .single();
-  if (supErr || !supplierInfo) {
-    const err = new Error('Supplier profile not found.');
-    err.status = 404;
-    throw err;
+  if (supErr || !supplierInfo) throw httpErr(404, 'Supplier profile not found.');
+
+  // A brand-new raw material is only a request: the shop approves it before it enters the inventory.
+  if (!ingredient_id && new_ingredient && typeof new_ingredient === 'object') {
+    const name = validateTextLength(new_ingredient.name, { label: 'Item name', min: 2, max: 100, required: true }).replace(/\s+/g, ' ');
+    const fields = {
+      name,
+      category: String(new_ingredient.category || 'GENERAL').trim().toUpperCase().slice(0, 60) || 'GENERAL',
+      unit: validateTextLength(new_ingredient.unit || 'G', { label: 'Base unit', min: 1, max: 20, required: true }).toUpperCase(),
+      conversion_factor: validateNumberBound(new_ingredient.conversion_factor ?? default_conversion_factor ?? 1, {
+        label: 'Conversion factor',
+        min: LIMITS.CONVERSION_FACTOR_MIN,
+        max: LIMITS.CONVERSION_FACTOR_MAX,
+        allowZero: false
+      }),
+      purchase_unit: validateTextLength(default_purchase_unit || new_ingredient.purchase_unit || 'Pack', { label: 'Purchase unit', min: 1, max: 40, required: true }),
+      price
+    };
+    const existing = await findActiveIngredientByName(fields.name);
+    if (existing) throw httpErr(409, `"${existing.name}" already exists in the store catalog. Select it under Store Catalog instead.`);
+
+    const request = await updateMaterialRequests((list) => {
+      if (list.some((r) => r.status === 'PENDING' && r.name.toLowerCase() === fields.name.toLowerCase())) {
+        throw httpErr(409, `"${fields.name}" is already waiting for the shop's approval.`);
+      }
+      // Reviewed (rejected) requests are only history: make room by dropping the oldest of them.
+      while (list.length >= MAX_MATERIAL_REQUESTS) {
+        const old = list.findIndex((r) => r.status !== 'PENDING');
+        if (old < 0) throw httpErr(429, 'Too many requests are waiting for approval. Ask the shop to review them first.');
+        list.splice(old, 1);
+      }
+      const created = { id: randomUUID(), supplier_id: supplierId, supplier_name: supplierInfo.name || 'Supplier', ...fields, status: 'PENDING', requested_at: new Date().toISOString() };
+      list.push(created);
+      return created;
+    });
+    return { pending: true, request, supplier_id: supplierId, supplier_name: supplierInfo.name || 'Supplier' };
   }
 
-  let targetIngredient;
-  let isNewMaterial = false;
-
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-  if (ingredient_id) {
-    if (!UUID_RE.test(String(ingredient_id))) {
-      const err = new Error('Invalid ingredient_id format.');
-      err.status = 400;
-      throw err;
-    }
-    const { data: ing, error: ingErr } = await supabase
-      .from('ingredients')
-      .select('id, name, unit, category, purchase_unit, conversion_factor, is_archived')
-      .eq('id', ingredient_id)
-      .single();
-    if (ingErr || !ing || ing.is_archived) {
-      const err = new Error('Selected raw material was not found or is archived.');
-      err.status = 404;
-      throw err;
-    }
-    targetIngredient = ing;
-  } else if (new_ingredient && typeof new_ingredient === 'object') {
-    const cleanName = validateTextLength(new_ingredient.name, {
-      label: 'Item name',
-      min: 2,
-      max: 100,
-      required: true
-    }).replace(/\s+/g, ' ');
-    const cleanCategory = String(new_ingredient.category || 'GENERAL').trim().toUpperCase().slice(0, 60) || 'GENERAL';
-    const cleanBaseUnit = validateTextLength(new_ingredient.unit || 'G', {
-      label: 'Base unit',
-      min: 1,
-      max: 20,
-      required: true
-    }).toUpperCase();
-    const rawConv = new_ingredient.conversion_factor ?? default_conversion_factor ?? 1;
-    const convFactor = validateNumberBound(rawConv, {
-      label: 'Conversion factor',
-      min: LIMITS.CONVERSION_FACTOR_MIN,
-      max: LIMITS.CONVERSION_FACTOR_MAX,
-      allowZero: false
-    });
-    const rawUnit = validateTextLength(default_purchase_unit || new_ingredient.purchase_unit || 'Pack', {
-      label: 'Purchase unit',
-      min: 1,
-      max: 40,
-      required: true
-    });
-
-    const { data: allActive } = await supabase
-      .from('ingredients')
-      .select('id, name')
-      .eq('is_archived', false);
-    const matchedExisting = (allActive || []).find(
-      (x) => String(x.name || '').trim().replace(/\s+/g, ' ').toLowerCase() === cleanName.toLowerCase()
-    );
-
-    if (matchedExisting) {
-      const err = new Error(`"${matchedExisting.name}" already exists in the store catalog. Select it under Store Catalog instead.`);
-      err.status = 409;
-      throw err;
-    }
-
-    const unitCost = price > 0 ? Math.round((price / convFactor) * 10000) / 10000 : 0;
-    const { data: createdIng, error: createIngErr } = await supabase
-      .from('ingredients')
-      .insert([{
-        name: cleanName,
-        category: cleanCategory,
-        unit: cleanBaseUnit,
-        stock_quantity: 0,
-        low_stock_alert: 0,
-        purchase_unit: rawUnit,
-        conversion_factor: convFactor,
-        cost_per_purchase_unit: price,
-        unit_cost: unitCost,
-        is_archived: false
-      }])
-      .select('id, name, unit, category, purchase_unit, conversion_factor')
-      .single();
-    if (createIngErr) {
-      if (createIngErr.code === '23505') {
-        const dup = new Error(`"${cleanName}" already exists in the store catalog.`);
-        dup.status = 409;
-        throw dup;
-      }
-      throw createIngErr;
-    }
-    targetIngredient = createdIng;
-    isNewMaterial = true;
-  } else {
-    const err = new Error('Select an existing raw material or provide new_ingredient details.');
-    err.status = 400;
-    throw err;
+  if (!ingredient_id) throw httpErr(400, 'Select an existing raw material or provide new_ingredient details.');
+  if (!UUID_RE.test(String(ingredient_id))) throw httpErr(400, 'Invalid ingredient_id format.');
+  const { data: targetIngredient, error: ingErr } = await supabase
+    .from('ingredients')
+    .select('id, name, unit, category, purchase_unit, conversion_factor, is_archived')
+    .eq('id', ingredient_id)
+    .single();
+  if (ingErr || !targetIngredient || targetIngredient.is_archived) {
+    throw httpErr(404, 'Selected raw material was not found or is archived.');
   }
 
   const { data: existingRow } = await supabase
@@ -1688,12 +1695,7 @@ export const addSupplierCatalogItemForUser = async (user, body = {}) => {
     .select('ingredient_id')
     .match({ supplier_id: supplierId, ingredient_id: targetIngredient.id })
     .maybeSingle();
-
-  if (existingRow) {
-    const err = new Error(`"${targetIngredient.name}" is already in your catalog.`);
-    err.status = 409;
-    throw err;
-  }
+  if (existingRow) throw httpErr(409, `"${targetIngredient.name}" is already in your catalog.`);
 
   const cleanPurchaseUnit = validateTextLength(
     default_purchase_unit || targetIngredient.purchase_unit || targetIngredient.unit || 'Unit',
@@ -1722,7 +1724,7 @@ export const addSupplierCatalogItemForUser = async (user, body = {}) => {
     .single();
   if (insertErr) throw insertErr;
 
-  if (price > 0 && !isNewMaterial) {
+  if (price > 0) {
     const unitCost = Math.round((price / convFactor) * 10000) / 10000;
     await supabase
       .from('ingredients')
@@ -1730,21 +1732,68 @@ export const addSupplierCatalogItemForUser = async (user, body = {}) => {
       .eq('id', targetIngredient.id);
   }
 
-  const nowIso = new Date().toISOString();
   return {
     item: inserted,
     supplier_id: supplierId,
     supplier_name: supplierInfo.name || 'Supplier',
-    is_new_material: isNewMaterial,
+    is_new_material: false,
     added_item: {
       ingredient_id: targetIngredient.id,
       ingredient_name: targetIngredient.name,
       new_price: price,
       new_unit: cleanPurchaseUnit,
-      is_new_material: isNewMaterial,
-      updated_at: nowIso
+      is_new_material: false,
+      updated_at: new Date().toISOString()
     }
   };
+};
+
+/** Shop side: requests still waiting for a decision. */
+export const listPendingMaterialRequests = async () =>
+  (await getMaterialRequests()).filter((r) => r.status === 'PENDING');
+
+/** Owner/Admin approves: the raw material is created and linked to the requesting supplier. */
+export const approveMaterialRequest = async (requestId) => updateMaterialRequests(async (list) => {
+  const idx = list.findIndex((r) => r.id === requestId && r.status === 'PENDING');
+  if (idx < 0) throw httpErr(404, 'Request not found or already reviewed.');
+  const req = list[idx];
+  const existing = await findActiveIngredientByName(req.name);
+  if (existing) throw httpErr(409, `"${existing.name}" already exists in the inventory. Reject this request and ask the supplier to pick the existing item.`);
+
+  const ingredient = await insertIngredientRow(req);
+  const { error: linkErr } = await supabase.from('supplier_ingredients').insert([{
+    supplier_id: req.supplier_id,
+    ingredient_id: ingredient.id,
+    default_purchase_unit: req.purchase_unit,
+    default_conversion_factor: req.conversion_factor,
+    default_price: req.price
+  }]);
+  if (linkErr) {
+    await supabase.from('ingredients').delete().eq('id', ingredient.id); // nothing references it yet
+    throw linkErr;
+  }
+  list.splice(idx, 1);
+  return { request: req, ingredient };
+});
+
+export const rejectMaterialRequest = async (requestId, reason) => updateMaterialRequests((list) => {
+  const req = list.find((r) => r.id === requestId && r.status === 'PENDING');
+  if (!req) throw httpErr(404, 'Request not found or already reviewed.');
+  req.status = 'REJECTED';
+  req.reviewed_at = new Date().toISOString();
+  req.reject_reason = String(reason || '').trim().slice(0, 200) || null;
+  return req;
+});
+
+/** Supplier withdraws one of their own requests (pending or already rejected). */
+export const cancelMaterialRequestForUser = async (user, requestId) => {
+  const supplierId = await resolveSupplierIdForUser(user);
+  return updateMaterialRequests((list) => {
+    const idx = list.findIndex((r) => r.id === requestId && String(r.supplier_id) === String(supplierId));
+    if (idx < 0) throw httpErr(404, 'Request not found.');
+    const [removed] = list.splice(idx, 1);
+    return { supplier_id: supplierId, supplier_name: removed.supplier_name, request: removed };
+  });
 };
 
 export const removeSupplierCatalogItemForUser = async (user, ingredientId) => {

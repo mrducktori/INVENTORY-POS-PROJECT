@@ -5,6 +5,7 @@ import ConfirmModal from '../../components/shared/ConfirmModal';
 import Pagination from '../../components/shared/Pagination';
 import SupplierFormModal from './components/suppliers/SupplierFormModal';
 import SupplierCatalogModal from './components/suppliers/SupplierCatalogModal';
+import MaterialRequestsPanel from './components/suppliers/MaterialRequestsPanel';
 import SupplierPriceComparison from './components/suppliers/SupplierPriceComparison';
 
 const ManageSuppliers = () => {
@@ -285,6 +286,8 @@ const ManageSuppliers = () => {
           {error}
         </div>
       )}
+
+      <MaterialRequestsPanel onChanged={fetchData} />
 
       {activeTab === 'suppliers' && (
         <div className="space-y-4">

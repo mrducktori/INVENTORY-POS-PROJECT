@@ -422,6 +422,17 @@ export const getSupplierOwnCatalog = async (req, res) => {
 export const addSupplierCatalogItem = async (req, res) => {
   try {
     const result = await purchasingService.addSupplierCatalogItemForUser(req.user, req.body || {});
+    if (result.pending) {
+      await logAudit('SUPPLIER_MATERIAL_REQUESTED', req.user.id, {
+        supplier_id: result.supplier_id,
+        supplier_name: result.supplier_name,
+        request_id: result.request.id,
+        item_name: result.request.name,
+        price: result.request.price,
+        unit: result.request.purchase_unit
+      });
+      return res.status(202).json(result);
+    }
     await logAudit('SUPPLIER_CATALOG_ITEM_ADDED', req.user.id, {
       supplier_id: result.supplier_id,
       supplier_name: result.supplier_name,
@@ -445,6 +456,55 @@ export const removeSupplierCatalogItem = async (req, res) => {
       items_count: 1,
       removed_items: [result.removed_item]
     });
+    res.json({ success: true, ...result });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+};
+
+// New raw materials suggested by suppliers wait here for Owner/Admin approval.
+export const getMaterialRequests = async (req, res) => {
+  try {
+    res.json(await purchasingService.listPendingMaterialRequests());
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+};
+
+export const approveMaterialRequest = async (req, res) => {
+  try {
+    const result = await purchasingService.approveMaterialRequest(req.params.id);
+    await logAudit('SUPPLIER_MATERIAL_APPROVED', req.user.id, {
+      supplier_id: result.request.supplier_id,
+      supplier_name: result.request.supplier_name,
+      item_name: result.request.name,
+      ingredient_id: result.ingredient.id
+    });
+    invalidateAnalyticsCache();
+    res.json(result);
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+};
+
+export const rejectMaterialRequest = async (req, res) => {
+  try {
+    const request = await purchasingService.rejectMaterialRequest(req.params.id, req.body?.reason);
+    await logAudit('SUPPLIER_MATERIAL_REJECTED', req.user.id, {
+      supplier_id: request.supplier_id,
+      supplier_name: request.supplier_name,
+      item_name: request.name,
+      reason: request.reject_reason
+    });
+    res.json({ success: true, request });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+};
+
+export const cancelMaterialRequest = async (req, res) => {
+  try {
+    const result = await purchasingService.cancelMaterialRequestForUser(req.user, req.params.id);
     res.json({ success: true, ...result });
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message });
