@@ -1188,11 +1188,11 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
                 <div className="space-y-2">
                   {splitLegs.map((leg, idx) => (
                     <div key={idx} className="p-3 bg-zinc-50 border border-zinc-200 rounded-xl space-y-2">
-                      <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
+                      <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2 items-stretch sm:items-center">
                         <select
                           value={leg.method}
                           onChange={(e) => handleSplitLegChange(idx, 'method', e.target.value)}
-                          className="px-2.5 py-1.5 bg-white border border-zinc-300 rounded-lg text-xs font-bold cursor-pointer"
+                          className="px-2.5 py-1.5 bg-white border border-zinc-300 rounded-lg text-xs font-bold cursor-pointer shrink-0"
                         >
                           {enabledMethods.map((m) => (
                             <option key={m.id} value={m.id}>{m.label}</option>
@@ -1206,7 +1206,7 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
                           placeholder="Amount"
                           value={leg.amount}
                           onChange={(e) => handleSplitLegChange(idx, 'amount', e.target.value)}
-                          className="w-full sm:w-28 px-2.5 py-1.5 bg-white border border-zinc-300 rounded-lg text-xs font-bold font-mono"
+                          className="w-full sm:w-24 px-2.5 py-1.5 bg-white border border-zinc-300 rounded-lg text-xs font-bold font-mono shrink-0"
                           required
                         />
                         {splitSummary.remaining > 0.01 && (
@@ -1237,28 +1237,16 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
                               }
                               value={leg.reference_number}
                               onChange={(e) => handleSplitLegChange(idx, 'reference_number', cfg?.ref_numeric ? e.target.value.replace(/\D/g, '') : e.target.value)}
-                              className="flex-1 px-2.5 py-1.5 bg-white border border-zinc-300 rounded-lg text-xs font-medium"
+                              className="min-w-0 flex-1 px-2.5 py-1.5 bg-white border border-zinc-300 rounded-lg text-xs font-medium"
                               required={Boolean(legRefReq)}
                             />
                           );
                         })()}
-                        {leg.method === 'GCASH' && canUseFeature('POS.GCashOCR') && (
-                          <label className="px-2.5 py-1.5 bg-zinc-900 hover:bg-black text-white rounded-lg text-[11px] font-bold cursor-pointer text-center shrink-0">
-                            <span>{legOcrScanningIdx === idx ? 'Scanning...' : 'Scan OCR'}</span>
-                            <input
-                              type="file"
-                              accept=".png,.jpg,.jpeg,.webp"
-                              disabled={legOcrScanningIdx === idx || legProofUploadingIdx === idx || submitting}
-                              onChange={(e) => handleGcashOcrUpload(e, idx)}
-                              className="hidden"
-                            />
-                          </label>
-                        )}
                         {splitLegs.length > 2 && (
                           <button
                             type="button"
                             onClick={() => handleRemoveSplitLeg(idx)}
-                            className="px-2 py-1 text-xs font-bold text-rose-600 hover:bg-rose-50 rounded cursor-pointer bg-transparent border-none"
+                            className="px-2 py-1 text-xs font-bold text-rose-600 hover:bg-rose-50 rounded cursor-pointer bg-transparent border-none shrink-0"
                           >
                             Remove
                           </button>
@@ -1271,7 +1259,19 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
                         return (
                           <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
                             <div className="flex items-center gap-2 flex-wrap">
-                              <label className="inline-flex items-center px-2 py-1 bg-white hover:bg-zinc-100 text-zinc-800 border border-zinc-300 rounded-md font-bold cursor-pointer">
+                              {leg.method === 'GCASH' && canUseFeature('POS.GCashOCR') && (
+                                <label className="inline-flex items-center px-2.5 py-1 bg-zinc-900 hover:bg-black text-white rounded-md font-bold cursor-pointer">
+                                  <span>{legOcrScanningIdx === idx ? 'Scanning...' : 'Scan OCR'}</span>
+                                  <input
+                                    type="file"
+                                    accept=".png,.jpg,.jpeg,.webp"
+                                    disabled={legOcrScanningIdx === idx || legProofUploadingIdx === idx || submitting}
+                                    onChange={(e) => handleGcashOcrUpload(e, idx)}
+                                    className="hidden"
+                                  />
+                                </label>
+                              )}
+                              <label className="inline-flex items-center px-2.5 py-1 bg-white hover:bg-zinc-100 text-zinc-800 border border-zinc-300 rounded-md font-bold cursor-pointer">
                                 <span>{legProofUploadingIdx === idx ? 'Uploading...' : leg.proof_path ? 'Replace Proof' : `Upload Proof${photoReq ? ' *' : ''}`}</span>
                                 <input
                                   type="file"
