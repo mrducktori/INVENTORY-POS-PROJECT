@@ -561,10 +561,10 @@ export const extractGcashReferenceFromText = (rawText = "") => {
   const text = String(rawText || "");
   if (!text.trim()) return null;
   const labeled = text.match(
-    /(?:ref(?:erence)?(?:\s*no\.?|\s*number|\s*#)?)\s*[:\-]?\s*([A-Z0-9][A-Z0-9\s\-]{5,26}[A-Z0-9])/i
+    /(?:ref(?:erence)?(?:\s*no\.?|\s*number|\s*#)?)\s*[:-]?\s*([A-Z0-9][A-Z0-9\s-]{5,26}[A-Z0-9])/i
   );
   if (labeled) {
-    const cleaned = labeled[1].replace(/[\s\-]+/g, "").trim();
+    const cleaned = labeled[1].replace(/[\s-]+/g, "").trim();
     if (cleaned.length >= 6 && cleaned.length <= 30) return cleaned;
   }
   const gcash13 = text.match(/\b(\d{4}\s?\d{3}\s?\d{6})\b/);

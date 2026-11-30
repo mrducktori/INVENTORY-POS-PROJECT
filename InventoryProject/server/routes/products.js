@@ -44,7 +44,7 @@ const validateProductInput = (body, { isUpdate = false } = {}) => {
   if (image_url !== undefined && image_url !== null && String(image_url).trim() !== '') {
     const trimmedUrl = String(image_url).trim();
     const isSafeRelative = trimmedUrl.startsWith('/') && !/^\/[/\\]/.test(trimmedUrl);
-    let isSafeHttp = false;
+    let isSafeHttp;
     try {
       isSafeHttp = ['http:', 'https:'].includes(new URL(trimmedUrl).protocol);
     } catch {
