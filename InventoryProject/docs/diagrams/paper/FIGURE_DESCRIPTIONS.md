@@ -49,35 +49,39 @@ Changes from the old paper: Customer removed per panel revision; D8 renamed; D11
 
 ## Flowcharts (`flowcharts/`)
 
-Each flowchart covers one function so that it stays readable. Suggested figure numbers and the sentence to put under each figure:
+Redrawn from the paper's Figures 5.1 to 5.9 (same figure names and wording), with the new features added inside them. Large figures are split into parts (a, b, c, ...). Stocktake, shift X/Z, and Manager PINs are left out.
 
-| Fig. | File | Caption and description |
+| Figure | Caption | Description to put under it |
 |---|---|---|
-| 5.1 | `01_login` | **Login Flowchart.** Shows how users open the login page, enter their credentials, get locked out for 5 minutes after 3 failed attempts, and are sent to the dashboard for their role. The menu is limited by permissions and feature switches. |
-| 5.2 | `02_pos_order_taking` | **Staff Flowchart – POS: Order Taking.** Shows how staff search products, view recipes, choose size and add-ons, check stock, build the cart, and then create or hold the order. |
-| 5.3 | `03_pos_payment` | **Staff Flowchart – POS: Payment.** Shows discounts and promos (Senior/PWD with ID details and photo), the payment method (cash, e-wallet or card, or split), confirmation, stock deduction, queue ticket, and receipt. |
-| 5.4 | `04_pos_ongoing` | **Staff Flowchart – POS: Ongoing Orders.** Shows how held orders are edited, paid, or cancelled. |
-| 5.5 | `05_pos_void` | **Staff Flowchart – POS: Void Sales.** Shows how a completed sale is voided with Owner/Admin authorization and how ingredients are restocked or moved to the wastage log. |
-| 5.6 | `06_pos_queue` | **Staff Flowchart – POS: Order Queue.** Shows how Barista and Kitchen tickets move from preparing to ready to served, or are cancelled. |
-| 5.7 | `07_staff_wastage` | **Staff Flowchart – Report Wastage.** Shows how wasted ingredients are recorded and deducted from stock. |
-| 5.8 | `08_staff_products` | **Staff Flowchart – Products and Recipes.** Shows how staff view products and recipes and send product requests. |
-| 5.9 | `09_staff_inventory` | **Staff Flowchart – Inventory Control.** Shows how staff check raw material and product stock, low-stock alerts, and expiry alerts. |
-| 5.10 | `10_receive_stock` | **Staff/Admin Flowchart – Receive Stock.** Shows receiving by purchase order or direct delivery, optional document scanning, expiry and batch checks, and the stock update. |
-| 5.11 | `11_admin_products` | **Admin Flowchart – Product Management.** Shows adding (with duplicate-name warning), modifying, and archiving products. |
-| 5.12 | `12_admin_categories` | **Admin Flowchart – Categories and Staff Requests.** Shows category defaults (sizes, add-ons, prep station) and review of staff product requests. |
-| 5.13 | `13_admin_raw_materials` | **Admin Flowchart – Raw Materials.** Shows adding, editing, and archiving raw materials. |
-| 5.14 | `14_admin_purchasing` | **Admin Flowchart – Suppliers and Purchase Orders.** Shows managing suppliers, creating purchase orders manually or from the forecast queue, handling supplier proposals, and receiving. |
-| 5.15 | `15_admin_forecast` | **Admin Flowchart – Demand Forecasting.** Shows forecast generation with Gemini, special dates, forecast range, and sending items to the purchase order queue. |
-| 5.16 | `16_admin_reports` | **Admin Flowchart – Reports.** Shows choosing a report and date range, and exporting to CSV or printing. |
-| 5.17 | `17_admin_logs` | **Admin Flowchart – Logs and Receipt Journal.** Shows the receipt journal, audit logs, and the Owner-only transaction logs. |
-| 5.18 | `18_admin_accounts` | **Admin Flowchart – Account and Access Control.** Shows creating accounts, assigning roles and custom permissions, and activating, deactivating, or archiving accounts. |
-| 5.19 | `19_admin_switches` | **Owner/Admin Flowchart – Feature Switches and POS Setup.** Shows the Owner-only feature switches and role menu hiding, and the POS setup of payment methods, discount types, and promo codes. |
-| 5.20 | `20_admin_website` | **Admin Flowchart – Website Management.** Shows editing the brand, hero, promotions, and location and footer content of the website. |
-| 5.21 | `21_supplier_orders` | **Supplier Flowchart – Purchase Orders.** Shows how suppliers accept, decline, or propose changes to orders, enter expiry dates, and dispatch. |
-| 5.23 | `23_expiry_alerts` | **Staff/Admin Flowchart – Expiry and Low-Stock Alerts.** Shows how batch expiry dates and stock levels are checked, expired batches are excluded from usable stock, and alerts lead to purchase orders. |
-| 5.22 | `22_supplier_catalog` | **Supplier Flowchart – My Catalog and Pricing.** Shows how suppliers update prices, add or remove items, and notify the café; new raw materials need the café's approval. |
+| 5.1 | Login Flowchart | Shows how users open the login page, enter their credentials, are locked out for 5 minutes after 3 failed attempts, and are sent to the dashboard for their role (Admin/Owner, Staff, Supplier, or Custom role). |
+| 5.2a | Staff Flowchart – POS Terminal (Select Function) | Shows the POS terminal functions: Point of Sale, Ongoing Orders, Order Queue, Void Sales, and Report Wastage. |
+| 5.2b | Staff Flowchart – POS Terminal (Order Taking) | Shows how staff view product information, choose size, add-ons, and sugar level, check stock, build the transaction cart, and create the order. |
+| 5.2c | Staff Flowchart – POS Terminal (Ongoing Orders) | Shows how held orders are edited, paid, or cancelled. |
+| 5.2d | Staff Flowchart – POS Terminal (Payment) | Shows discounts and promos (Senior/PWD with name, ID number, and ID photo validation), cash, GCash (with receipt scanning), or split payment, confirmation, queue ticket, and receipt. |
+| 5.2e | Staff Flowchart – POS Terminal (Void Sales) | Shows how a completed paid sale is voided with Owner/Admin authorization, and how voided ingredients go to the wastage log. |
+| 5.2f | Staff Flowchart – POS Terminal (Order Queue) | Shows how Barista and Kitchen tickets are set to preparing, ready, served, or cancelled. |
+| 5.2g | Staff Flowchart – POS Terminal (Report Wastage) | Shows how wasted ingredients are recorded and deducted from stock. |
+| 5.3 | Staff Flowchart – Product Management | Shows how staff view products and recipes and send requests to add or modify a product. |
+| 5.4 | Staff Flowchart – Inventory Control | Shows how staff check raw material and product stock, low-stock and expiry alerts, and go to stock received. |
+| 5.5a | Admin Flowchart – Product Management (Select Function) | Shows the products list and the manage products actions. |
+| 5.5b | Admin Flowchart – Product Management (Add Product) | Shows adding a product with sizes, add-ons, and the ingredient quantity per size, with a warning for similar product names. |
+| 5.5c | Admin Flowchart – Product Management (Modify and Archive Product) | Shows updating product details and ingredient quantities per size, and archiving or restoring products. |
+| 5.5d | Admin Flowchart – Product Management (Add-ons Default) | Shows the default sizes, add-ons, and prep station of a category. |
+| 5.6a | Admin Flowchart – Inventory Control (Stock Monitoring) | Shows raw material stock, product stock, and low-stock and expiry alerts. |
+| 5.6b | Admin Flowchart – Inventory Control (Material Inventory) | Shows adding (with duplicate warning), modifying, and archiving raw materials. |
+| 5.6c | Admin Flowchart – Inventory Control (Manage Suppliers and Pricing) | Shows the supplier directory, price comparison, and adding suppliers. |
+| 5.6d | Admin Flowchart – Inventory Control (Purchase Orders) | Shows creating purchase orders manually or from the forecast queue, notifying the supplier, and handling supplier proposals. |
+| 5.6e | Admin Flowchart – Inventory Control (Receive Stock) | Shows receiving by purchase order or direct delivery, optional document scanning (OCR), expiry and batch checks, and the stock update. |
+| 5.7a | Admin Flowchart – Logs and Receipt Journal | Shows audit logs, the receipt journal, and the Owner-only transaction logs. |
+| 5.7b | Admin Flowchart – Demand Forecasting | Shows forecast generation with AI adjustment, special dates, forecast range, and sending items to the purchase order queue. |
+| 5.7c | Admin Flowchart – Reports Module | Shows choosing a report, the period (daily, weekly, monthly, or yearly), and exporting to CSV or printing. |
+| 5.8a | Admin Flowchart – Staff and Security (Accounts) | Shows creating, editing, restoring, and archiving accounts with roles and page permissions. |
+| 5.8b | Owner Flowchart – Staff and Security (Feature Switches and POS Setup) | Shows the Owner-only feature switches and role menu hiding, and the POS setup of payment methods, discount types, and promo codes. |
+| 5.9 | Admin Flowchart – Website Management | Shows updating the brand and browser, landing page, promotions, and store location and footer tabs. |
+| 5.10a | Supplier Flowchart – Purchase Orders | Shows how suppliers accept, decline, or propose changes to orders, enter item expiry dates, and dispatch. |
+| 5.10b | Supplier Flowchart – Catalog and Pricing | Shows how suppliers update prices and add or remove items; new raw materials need the café's approval. |
 
-Old figure list (5.1 to 5.9) now becomes 5.1 to 5.23, so update the List of Figures and any figure numbers cited in the text.
+Figures 5.10a and 5.10b are new, because the paper had no Supplier flowchart.
 
 ## To verify before submitting
 - The single-session rule in 5.1 (code stores `current_session_id`, logic not read).

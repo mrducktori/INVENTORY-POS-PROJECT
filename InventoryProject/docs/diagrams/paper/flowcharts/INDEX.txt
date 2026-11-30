@@ -1,0 +1,27 @@
+Figure 5.1  Login Flowchart  ->  Figure_5.1_login.png
+Figure 5.2a  Staff Flowchart - POS Terminal (Select Function)  ->  Figure_5.2a_staff_pos_select.png
+Figure 5.2b  Staff Flowchart - POS Terminal (Order Taking)  ->  Figure_5.2b_staff_pos_order.png
+Figure 5.2c  Staff Flowchart - POS Terminal (Ongoing Orders)  ->  Figure_5.2c_staff_pos_ongoing.png
+Figure 5.2d  Staff Flowchart - POS Terminal (Payment)  ->  Figure_5.2d_staff_pos_payment.png
+Figure 5.2e  Staff Flowchart - POS Terminal (Void Sales)  ->  Figure_5.2e_staff_pos_void.png
+Figure 5.2f  Staff Flowchart - POS Terminal (Order Queue)  ->  Figure_5.2f_staff_pos_queue.png
+Figure 5.2g  Staff Flowchart - POS Terminal (Report Wastage)  ->  Figure_5.2g_staff_pos_wastage.png
+Figure 5.3  Staff Flowchart - Product Management  ->  Figure_5.3_staff_product_mgmt.png
+Figure 5.4  Staff Flowchart - Inventory Control  ->  Figure_5.4_staff_inventory.png
+Figure 5.5a  Admin Flowchart - Product Management (Select Function)  ->  Figure_5.5a_admin_products_list.png
+Figure 5.5b  Admin Flowchart - Product Management (Add Product)  ->  Figure_5.5b_admin_products_add.png
+Figure 5.5c  Admin Flowchart - Product Management (Modify and Archive Product)  ->  Figure_5.5c_admin_products_modify.png
+Figure 5.5d  Admin Flowchart - Product Management (Add-ons Default)  ->  Figure_5.5d_admin_products_addons.png
+Figure 5.6a  Admin Flowchart - Inventory Control (Stock Monitoring)  ->  Figure_5.6a_admin_inventory_stock.png
+Figure 5.6b  Admin Flowchart - Inventory Control (Material Inventory)  ->  Figure_5.6b_admin_inventory_materials.png
+Figure 5.6c  Admin Flowchart - Inventory Control (Manage Suppliers and Pricing)  ->  Figure_5.6c_admin_inventory_suppliers.png
+Figure 5.6d  Admin Flowchart - Inventory Control (Purchase Orders)  ->  Figure_5.6d_admin_inventory_po.png
+Figure 5.6e  Admin Flowchart - Inventory Control (Receive Stock)  ->  Figure_5.6e_admin_inventory_receive.png
+Figure 5.7a  Admin Flowchart - Logs and Receipt Journal  ->  Figure_5.7a_admin_logs.png
+Figure 5.7b  Admin Flowchart - Demand Forecasting  ->  Figure_5.7b_admin_forecasting.png
+Figure 5.7c  Admin Flowchart - Reports Module  ->  Figure_5.7c_admin_reports.png
+Figure 5.8a  Admin Flowchart - Staff and Security (Accounts)  ->  Figure_5.8a_admin_accounts.png
+Figure 5.8b  Owner Flowchart - Staff and Security (Feature Switches and POS Setup)  ->  Figure_5.8b_admin_switches.png
+Figure 5.9  Admin Flowchart - Website Management  ->  Figure_5.9_admin_website.png
+Figure 5.10a  Supplier Flowchart - Purchase Orders  ->  Figure_5.10a_supplier_orders.png
+Figure 5.10b  Supplier Flowchart - Catalog and Pricing  ->  Figure_5.10b_supplier_catalog.png
