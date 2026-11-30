@@ -10,7 +10,12 @@ export const refreshForecast = async () => {
   return apiCall('/analytics/forecast/refresh', { method: 'POST' });
 };
 
-export const getSpecialDates = async () => apiCall('/analytics/special-dates', { method: 'GET' });
+/** Owner/Admin: Gemini (running its own code) vs the engine on the last 14 days of real sales. Slow (up to ~2 min). */
+export const runAiForecastTest = async () => {
+  return apiCall('/analytics/forecast/ai-test', { method: 'POST', signal: AbortSignal.timeout(130000) });
+};
+
+export const getSpecialDates =async () => apiCall('/analytics/special-dates', { method: 'GET' });
 
 export const createSpecialDate = async (payload) =>
   apiCall('/analytics/special-dates', { method: 'POST', body: JSON.stringify(payload) });

@@ -3,6 +3,7 @@ import { requireRole } from '../middleware/authMiddleware.js';
 import { requirePermission } from '../middleware/permissionMiddleware.js';
 import * as forecastService from '../services/forecastService.js';
 import { requireFeature } from '../services/featureService.js';
+import { createLimiter } from '../middleware/rateLimiter.js';
 
 const router = express.Router();
 router.use(requireRole('Owner', 'Admin', 'Staff', 'Custom'));
@@ -28,6 +29,15 @@ router.post('/forecast/refresh', requireFeature('Forecasting'), requireRole('Own
   try {
     await forecastService.ensureDailySummary({ force: true });
     res.json(await forecastService.generateNightlyInsights({ force: true }));
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+// Owner/Admin experiment: Gemini (running its own code) vs the engine, scored on what really sold.
+router.post('/forecast/ai-test', createLimiter, requireFeature('Forecasting'), requireRole('Owner', 'Admin'), async (req, res) => {
+  try {
+    res.json(await forecastService.runAiForecastTest());
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message });
   }

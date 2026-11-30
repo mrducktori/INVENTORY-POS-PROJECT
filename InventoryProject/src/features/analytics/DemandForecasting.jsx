@@ -10,6 +10,7 @@ import ProductForecastModal from './components/ProductForecastModal';
 import ForecastGuideModal from './components/ForecastGuideModal';
 import { canUseFeature } from '../../utils/permissions';
 import SpecialDatesPanel from './components/SpecialDatesPanel';
+import AiForecastTestPanel from './components/AiForecastTestPanel';
 
 const DemandForecasting = ({ onOrderToPO = null }) => {
   const {
@@ -177,6 +178,8 @@ const DemandForecasting = ({ onOrderToPO = null }) => {
       )}
 
       {canUseFeature('Forecasting.SpecialDates') && <SpecialDatesPanel />}
+
+      <AiForecastTestPanel />
 
       <ProductForecastModal
         isOpen={Boolean(detailProduct)}

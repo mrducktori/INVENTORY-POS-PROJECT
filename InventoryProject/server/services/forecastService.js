@@ -25,8 +25,8 @@ const SEASON_YEARS = 3; // how many past years the seasonal curve looks back
 const SAFETY_DAYS = 2;
 const ORDER_COVER_DAYS = 7;
 const DEFAULT_LEAD_TIME_DAYS = 3;
-const AI_MIN_FACTOR = 0.9; // the AI may nudge a forecast by at most +/-10%, never rewrite it
-const AI_MAX_FACTOR = 1.1;
+const AI_MIN_FACTOR = 0.8; // the AI may adjust a forecast by -20% / +25% at most (and is told to stay within +/-10% without an event), never rewrite it
+const AI_MAX_FACTOR = 1.25;
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 // Fixed-date Philippine holidays the AI is told about (paydays are left out: customers are mostly
@@ -197,7 +197,8 @@ export const quantityAtRiskOfExpiry = (fefoBatches, dailyUsage) => {
 
 const EFFECTS = ["BUSIER", "SLOWER", "UNSURE"];
 const isRealDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || "")) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) && new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) === v;
-const badRequest = (message) => Object.assign(new Error(message), { status: 400 });
+const httpError = (status, message) => Object.assign(new Error(message), { status });
+const badRequest = (message) => httpError(400, message);
 
 export const listSpecialDates = async () => {
   // Recent past is kept so the list shows what just happened; older rows are not needed.
@@ -301,7 +302,7 @@ let forecastCache = null; // { key, at, value }
 
 const loadDailyRows = async (from, to) => {
   const rows = [];
-  for (let start = 0; ; start += 1000) {
+  const page = async (start) => {
     const { data, error } = await supabase
       .from("daily_product_sales")
       .select("sale_date, product_id, units")
@@ -311,10 +312,28 @@ const loadDailyRows = async (from, to) => {
       .order("product_id")
       .range(start, start + 999);
     if (error) throw error;
-    rows.push(...(data || []));
-    if (!data || data.length < 1000) break;
+    return data || [];
+  };
+  // Pages come 8 at a time: three years of history is ~30 pages, and one by one that took ~30 s.
+  for (let start = 0; ; start += 8000) {
+    const batch = await Promise.all(Array.from({ length: 8 }, (_, i) => page(start + i * 1000)));
+    for (const data of batch) rows.push(...data);
+    if (batch.some((data) => data.length < 1000)) break;
   }
   return rows;
+};
+
+/** daily_product_sales rows → per-product Map<date, units> and each product's first sale date. */
+const groupByProduct = (rows) => {
+  const byProduct = new Map();
+  const firstSale = new Map();
+  for (const r of rows) {
+    const d = String(r.sale_date);
+    if (!byProduct.has(r.product_id)) byProduct.set(r.product_id, new Map());
+    byProduct.get(r.product_id).set(d, Number(r.units) || 0);
+    if (!firstSale.has(r.product_id) || d < firstSale.get(r.product_id)) firstSale.set(r.product_id, d);
+  }
+  return { byProduct, firstSale };
 };
 
 const loadInsights = async (asOf) => {
@@ -340,14 +359,7 @@ export const getForecastOverview = async ({ horizon = 14 } = {}) => {
   ]);
   if (productsRes.error) throw productsRes.error;
 
-  const byProduct = new Map();
-  const firstSale = new Map();
-  for (const r of rows) {
-    const d = String(r.sale_date);
-    if (!byProduct.has(r.product_id)) byProduct.set(r.product_id, new Map());
-    byProduct.get(r.product_id).set(d, Number(r.units) || 0);
-    if (!firstSale.has(r.product_id) || d < firstSale.get(r.product_id)) firstSale.set(r.product_id, d);
-  }
+  const { byProduct, firstSale } = groupByProduct(rows);
 
   const products = [];
   for (const p of productsRes.data || []) {
@@ -663,7 +675,10 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // Gemini models are sometimes "overloaded" (503). Try each model with each key, in order, instead of
 // losing the whole night to one busy moment. GEMINI_MODEL / GEMINI_FALLBACK_MODEL override the first two.
-const askGemini = async (prompt) => {
+// `parse` turns the reply text into a value; a reply it rejects counts as a failed attempt (next model/key).
+// `code` turns on Gemini's built-in Python sandbox, so the model can run its own analysis before answering.
+// `deadline` (ms timestamp) stops the retries once there is no time left, so a caller with its own time limit gets an answer.
+const callGemini = async (prompt, { code = false, parse, deadline = Infinity }) => {
   const keys = [process.env.GEMINI_API_KEY, process.env.GEMINI_API_KEY_BACKUP].filter(Boolean);
   const models = [...new Set([
     process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
@@ -672,15 +687,19 @@ const askGemini = async (prompt) => {
   ])];
   for (const model of models) {
     for (const key of keys) {
+      const msLeft = deadline - Date.now();
+      if (msLeft < 10000) return null;
       try {
         const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
           method: "POST",
           headers: { "Content-Type": "application/json", "x-goog-api-key": key },
           body: JSON.stringify({
             contents: [{ role: "user", parts: [{ text: prompt }] }],
-            generationConfig: { temperature: 0.2, responseMimeType: "application/json" }
+            // JSON mode and the code tool cannot be combined, so code mode asks for JSON in the prompt instead.
+            ...(code ? { tools: [{ codeExecution: {} }] } : {}),
+            generationConfig: code ? { temperature: 0.2 } : { temperature: 0.2, responseMimeType: "application/json" }
           }),
-          signal: AbortSignal.timeout(30000)
+          signal: AbortSignal.timeout(Math.min(code ? 120000 : 30000, msLeft))
         });
         if (!res.ok) {
           console.warn(`[forecast] Gemini ${model} answered ${res.status}`);
@@ -688,8 +707,9 @@ const askGemini = async (prompt) => {
           continue;
         }
         const body = await res.json();
-        const text = (body?.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join("");
-        if (text) return JSON.parse(text.replace(/```json|```/gi, "").trim());
+        const parts = body?.candidates?.[0]?.content?.parts || [];
+        const text = parts.map((p) => p.text || "").join("");
+        if (text) return { value: parse(text), usedCode: parts.some((p) => p.executableCode), model };
       } catch (err) {
         console.warn(`[forecast] Gemini ${model} failed: ${err.message}`);
       }
@@ -697,6 +717,12 @@ const askGemini = async (prompt) => {
   }
   return null;
 };
+
+const parseJsonReply = (text) => JSON.parse(text.replace(/```json|```/gi, "").trim());
+// Code-mode replies can carry prose around the answer; take the outermost {...}.
+const parseEmbeddedJson = (text) => JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
+
+const askGemini = async (prompt) => (await callGemini(prompt, { parse: parseJsonReply }))?.value ?? null;
 
 /** Writes one explanation per product for `asOf`. Gemini rewords the computed facts; template otherwise. */
 export const generateNightlyInsights = async ({ force = false } = {}) => {
@@ -735,6 +761,7 @@ export const generateNightlyInsights = async ({ force = false } = {}) => {
     id: p.product_id,
     name: p.name,
     baseNext7Units: Math.round(p.baseNext7),
+    last8WeeksUnits: Array.from({ length: 8 }, (_, w) => p.history.slice(w * 7, w * 7 + 7).reduce((s, d) => s + d.units, 0)),
     busiestDay: p.peakDay,
     trendPctVsPrev4Weeks: p.trendPct,
     lastYearSeasonPct: p.seasonPct,
@@ -746,7 +773,8 @@ export const generateNightlyInsights = async ({ force = false } = {}) => {
       "Upcoming holidays and owner-entered special dates such as exam weeks or school breaks (next 14 days): " + JSON.stringify(events) + ". " +
       "Return JSON {\"<id>\": {\"factor\": <number>, \"summary\": \"<sentence>\"}}. " +
       "factor is a multiplier for the next 14 days: 1.0 unless an upcoming holiday/special date or a clear trend/season signal in the facts justifies a change; " +
-      "never outside 0.9-1.1. summary: one plain-English sentence (max 30 words) explaining the forecast and, if factor is not 1, why. " +
+      "stay within 0.9-1.1 unless an upcoming holiday or owner-entered special date clearly justifies more; never outside 0.8-1.25. " +
+      "last8WeeksUnits are weekly totals, oldest first. summary: one plain-English sentence (max 30 words) explaining the forecast and, if factor is not 1, why. " +
       "Use ONLY the numbers and events given; do not invent numbers, events or reasons. Mention accuracy only if below 60.\n" +
       JSON.stringify(facts)
     )
@@ -772,6 +800,100 @@ export const generateNightlyInsights = async ({ force = false } = {}) => {
   }
   forecastCache = null;
   return { asOf: overview.asOf, written: rows.length, gemini: Boolean(ai) };
+};
+
+// Owner-run experiment: would Gemini, running its own Python, have forecast better than the engine?
+// Both see the same history up to AI_TEST_DAYS ago and are scored on what actually sold since (weekly totals,
+// same measure as the accuracy badge). A "last 4 weeks average" is scored too, as the do-nothing baseline.
+const AI_TEST_DAYS = 14;
+const AI_TEST_PRODUCTS = 20; // keeps the request small and the run under the Gemini time limit
+let aiTestCache = null; // { at, value }; one run per hour so repeat clicks do not burn Gemini quota
+
+export const runAiForecastTest = async ({ endDate } = {}) => {
+  if (!endDate && aiTestCache && Date.now() - aiTestCache.at < 60 * 60 * 1000) return aiTestCache.value;
+  if (!process.env.GEMINI_API_KEY && !process.env.GEMINI_API_KEY_BACKUP) throw httpError(503, "No Gemini API key is set on the server.");
+  await ensureDailySummary();
+  const yesterday = addDays(getManilaDateOnly(), -1);
+  const from = addDays(yesterday, -(AI_TEST_DAYS + LAST_YEAR_OFFSET * SEASON_YEARS + TREND_DAYS + 7));
+  const [rows, productsRes] = await Promise.all([
+    loadDailyRows(from, yesterday),
+    supabase.from("products").select("id, name").eq("is_archived", false)
+  ]);
+  if (productsRes.error) throw productsRes.error;
+  // Score against the latest day that has real sales, so a closed or not-yet-recorded stretch does not count as "0 sold".
+  const dayTotals = new Map();
+  for (const r of rows) dayTotals.set(String(r.sale_date), (dayTotals.get(String(r.sale_date)) || 0) + (Number(r.units) || 0));
+  let asOf = endDate || yesterday; // endDate: only for offline checks
+  while (asOf > from && (dayTotals.get(asOf) || 0) < 10) asOf = addDays(asOf, -1);
+  const cutoff = addDays(asOf, -AI_TEST_DAYS);
+  const names = new Map((productsRes.data || []).map((p) => [p.id, p.name]));
+  const { byProduct, firstSale } = groupByProduct(rows);
+
+  const series = (um, end, n) => Array.from({ length: n }, (_, i) => um.get(addDays(end, -(n - 1 - i))) || 0);
+  const ranked = [...byProduct]
+    .filter(([id]) => names.has(id) && firstSale.get(id) <= addDays(cutoff, -56))
+    .map(([id, um]) => ({ id, um, recent: sumRange(um, addDays(cutoff, -55), cutoff) }))
+    .filter((x) => x.recent > 0)
+    .sort((a, b) => b.recent - a.recent)
+    .slice(0, AI_TEST_PRODUCTS);
+  if (ranked.length === 0) throw httpError(400, "Not enough sales history to run the test.");
+
+  const weekly = (um) => Array.from({ length: SEASON_YEARS * 52 }, (_, w) => sumRange(um, addDays(cutoff, -(SEASON_YEARS * 52 - w) * 7 + 1), addDays(cutoff, -(SEASON_YEARS * 52 - w - 1) * 7)));
+  const payload = Object.fromEntries(ranked.map((x, i) => [`p${i + 1}`, {
+    name: names.get(x.id),
+    dailyUnitsLast16Weeks: series(x.um, cutoff, 112),
+    weeklyUnitsLast3Years: weekly(x.um)
+  }]));
+  const ai = await callGemini(
+    "You are a demand forecaster for a small Philippine cafe. Below is sales history per product, ending on " + cutoff +
+    " (a " + WEEKDAYS[weekdayOf(cutoff)] + "). dailyUnitsLast16Weeks is units per day, oldest first, last value = " + cutoff +
+    ". weeklyUnitsLast3Years is weekly totals, oldest first, last value = the week ending " + cutoff + ". " +
+    "Use code execution to analyse the weekday pattern, recent trend and yearly seasonality, then forecast units sold per day for the " +
+    AI_TEST_DAYS + " days after " + cutoff + " for every product. " +
+    "Your final answer must be ONLY a JSON object {\"p1\": [" + AI_TEST_DAYS + " numbers], \"p2\": [...]} with those exact keys, no other text.\n" +
+    JSON.stringify(payload),
+    { code: true, parse: parseEmbeddedJson, deadline: Date.now() + 105000 } // the browser gives up at 130 s
+  );
+  if (!ai) throw httpError(502, "Gemini did not return a forecast. Try again in a minute.");
+
+  const twoWeeks = (days) => [0, 1].map((w) => days.slice(w * 7, w * 7 + 7).reduce((s, v) => s + v, 0));
+  const miss = { engine: [0, 0], gemini: [0, 0], naive: [0, 0] }; // [absolute error, actual units]
+  const out = [];
+  ranked.forEach((x, i) => {
+    const g = ai.value?.[`p${i + 1}`];
+    if (!Array.isArray(g) || g.length !== AI_TEST_DAYS || !g.every((v) => Number.isFinite(Number(v)))) return;
+    const actual = twoWeeks(Array.from({ length: AI_TEST_DAYS }, (_, d) => x.um.get(addDays(cutoff, d + 1)) || 0));
+    const engine = twoWeeks(forecastFromHistory(x.um, cutoff, firstSale.get(x.id), { horizon: AI_TEST_DAYS }).daily.map((d) => d.units));
+    const gemini = twoWeeks(g.map((v) => Math.max(0, Number(v))));
+    const naiveWeek = (sumRange(x.um, addDays(cutoff, -27), cutoff) / 28) * 7;
+    for (const [k, pred] of [["engine", engine], ["gemini", gemini], ["naive", [naiveWeek, naiveWeek]]]) {
+      miss[k][0] += pred.reduce((s, v, w) => s + Math.abs(v - actual[w]), 0);
+      miss[k][1] += actual[0] + actual[1];
+    }
+    out.push({
+      name: names.get(x.id),
+      actual: actual[0] + actual[1],
+      engine: Math.round(engine[0] + engine[1]),
+      gemini: Math.round(gemini[0] + gemini[1]),
+      naive: Math.round(naiveWeek * 2)
+    });
+  });
+  if (out.length === 0) throw httpError(502, "Gemini's answer could not be read. Try again in a minute.");
+  const pct = ([abs, act]) => (act > 0 ? Math.max(0, Math.round((1 - abs / act) * 100)) : null);
+  const value = {
+    cutoff,
+    asOf,
+    days: AI_TEST_DAYS,
+    model: ai.model,
+    usedCode: ai.usedCode,
+    scored: out.length,
+    accuracy: { engine: pct(miss.engine), gemini: pct(miss.gemini), naive: pct(miss.naive) },
+    // Unclamped: accuracy bottoms out at 0 when sales suddenly change, errorPct still tells the methods apart.
+    errorPct: Object.fromEntries(Object.entries(miss).map(([k, [abs, act]]) => [k, act > 0 ? Math.round((abs / act) * 100) : null])),
+    products: out
+  };
+  if (!endDate) aiTestCache = { at: Date.now(), value };
+  return value;
 };
 
 /** End-of-day job: every 30 min make sure yesterday is rolled up and explained (cheap when already done). */
