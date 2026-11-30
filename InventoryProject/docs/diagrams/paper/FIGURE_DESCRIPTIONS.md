@@ -74,9 +74,10 @@ Each flowchart covers one function so that it stays readable. Suggested figure n
 | 5.19 | `19_admin_switches` | **Owner/Admin Flowchart – Feature Switches and POS Setup.** Shows the Owner-only feature switches and role menu hiding, and the POS setup of payment methods, discount types, and promo codes. |
 | 5.20 | `20_admin_website` | **Admin Flowchart – Website Management.** Shows editing the brand, hero, promotions, and location and footer content of the website. |
 | 5.21 | `21_supplier_orders` | **Supplier Flowchart – Purchase Orders.** Shows how suppliers accept, decline, or propose changes to orders, enter expiry dates, and dispatch. |
+| 5.23 | `23_expiry_alerts` | **Staff/Admin Flowchart – Expiry and Low-Stock Alerts.** Shows how batch expiry dates and stock levels are checked, expired batches are excluded from usable stock, and alerts lead to purchase orders. |
 | 5.22 | `22_supplier_catalog` | **Supplier Flowchart – My Catalog and Pricing.** Shows how suppliers update prices, add or remove items, and notify the café; new raw materials need the café's approval. |
 
-Old figure list (5.1 to 5.9) now becomes 5.1 to 5.22, so update the List of Figures and any figure numbers cited in the text.
+Old figure list (5.1 to 5.9) now becomes 5.1 to 5.23, so update the List of Figures and any figure numbers cited in the text.
 
 ## To verify before submitting
 - The single-session rule in 5.1 (code stores `current_session_id`, logic not read).
