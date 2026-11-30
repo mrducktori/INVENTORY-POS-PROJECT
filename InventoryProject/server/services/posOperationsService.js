@@ -1324,6 +1324,9 @@ export const verifyManagerPin = async (pin, rateKey = "global") => {
   if (!pinStr) {
     throw createHttpError(403, "Manager PIN is required.");
   }
+  if (!/^\d{6,8}$/.test(pinStr)) {
+    throw createHttpError(403, "Manager PIN must be 6 to 8 digits. If yours is shorter, set a new one in Accounts.");
+  }
 
   const pinsMap = await readCmsStore(MANAGER_PINS_STORE_KEY, {});
   const configuredEntries = Object.entries(pinsMap || {}).filter(([, v]) => v && v.hash);

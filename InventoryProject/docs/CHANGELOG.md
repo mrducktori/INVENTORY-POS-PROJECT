@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Security Audit Rounds 1-3, Forecasting Rework, Supplier Approval & Raw-Material Brand - 2026-12-01]
+- **Security audit fixes**: `npm audit fix` (0 vulnerabilities); permission guards on inventory/purchasing/users/requests read routes (requests scoped to the caller); image uploads checked by magic bytes with an 8MB cap; e-wallet checkouts serialized by an in-process lock so one GCash reference cannot be used twice at the same moment (single server instance only); login 401 no longer returns `attemptsLeft`; new Manager PINs and all PIN prompts require 6-8 digits (older 4-5 digit PINs must be reset); explicit helmet CSP for the served `dist/`; removed the unused browser Supabase client and its dependency.
+- **Optional one-transaction checkout (`docs/database/phase14_pos_checkout.sql`, `posService.js`)**: when the `pos_checkout` SQL function is installed, the sale, items, product stock and ingredient batches are written in one database transaction. Until it is installed the old step-by-step checkout with in-code rollback is used. Not yet run against a database.
+- **Forecasting**: per-day seasonal factor averaged over up to 3 past years, nightly Gemini adjustment widened to 0.8-1.25, Owner/Admin "AI forecast test" panel, parallel daily-sales loading.
+- **Supplier material requests**: suppliers' NEW raw materials need shop approval (Owner/Admin/Custom with ManageRawMaterials); approve, reject or link to an existing material.
+- **Raw-material brand** (`phase13_ingredient_brand.sql`, required) and supplier duplicate suggestions; material cost follows the cheapest linked supplier price.
+- **Manage Raw Materials**: the "no alert level" banner count now follows the search/category filters, the "Show them" toggle no longer silently narrows the Modify tab, and the archived list shows the brand.
+
 ## [Supplier Catalog Management, Manual Per-Cup Recipes & Demo Data - 2026-11-30]
 - **Supplier Self-Service Catalog Add/Remove & Shop Change Indicators (`purchasingService.js`, `purchasingController.js`, `purchasing.js`, `purchasingApi.js`, `SupplierCatalogSection.jsx`, `ManageSuppliers.jsx`, `SupplierCatalogModal.jsx`, `useNotifications.js`, `auditFormatter.js`)**:
   - Added `POST /api/purchasing/my-catalog/items` and `DELETE /api/purchasing/my-catalog/items/:ingredientId` so suppliers can add items they sell (from unassigned store materials or introducing new products) and remove discontinued items directly in the Supplier Portal.

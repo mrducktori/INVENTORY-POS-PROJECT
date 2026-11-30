@@ -72,21 +72,23 @@ const ManageRawMaterials = () => {
   const [isCategoriesModalOpen, setIsCategoriesModalOpen] = useState(false);
   const [noAlertOnly, setNoAlertOnly] = useState(false);
   const hasNoAlert = (i) => !i.is_archived && !(Number(i.low_stock_alert) > 0);
-  const noAlertCount = useMemo(() => ingredients.filter(hasNoAlert).length, [ingredients]);
 
   const archivedRawMaterialsList = useMemo(() => {
     return ingredients.filter(i => i.is_archived);
   }, [ingredients]);
 
-  const filteredList = useMemo(() => {
+  // Search/status/category only; the no-alert toggle is applied on top, in the Add tab list.
+  const baseFilteredList = useMemo(() => {
     const term = (searchTerm || '').trim().toLowerCase();
     return ingredients.filter(i => {
       const matchSearch = !term || (i.name || '').toLowerCase().includes(term) || (i.brand || '').toLowerCase().includes(term) || (i.category || '').toLowerCase().includes(term);
       const matchStatus = statusFilter === 'ALL' ? true : statusFilter === 'ACTIVE' ? !i.is_archived : i.is_archived;
       const matchCategory = categoryFilter === 'ALL' ? true : i.category === categoryFilter;
-      return matchSearch && matchStatus && matchCategory && (!noAlertOnly || hasNoAlert(i));
+      return matchSearch && matchStatus && matchCategory;
     });
-  }, [ingredients, searchTerm, statusFilter, categoryFilter, noAlertOnly]);
+  }, [ingredients, searchTerm, statusFilter, categoryFilter]);
+  const noAlertCount = useMemo(() => baseFilteredList.filter(hasNoAlert).length, [baseFilteredList]);
+  const filteredList = useMemo(() => (noAlertOnly ? baseFilteredList.filter(hasNoAlert) : baseFilteredList), [baseFilteredList, noAlertOnly]);
 
   const handleSearchChange = (val) => {
     setSearchTerm(val);
@@ -113,8 +115,8 @@ const ManageRawMaterials = () => {
   }, [filteredList, currentPage, itemsPerPage]);
 
   const activeModifyList = useMemo(() => {
-    return filteredList.filter(i => !i.is_archived);
-  }, [filteredList]);
+    return baseFilteredList.filter(i => !i.is_archived);
+  }, [baseFilteredList]);
 
   const modifyTotalPages = Math.ceil(activeModifyList.length / modifyItemsPerPage) || 1;
   const paginatedModifyList = useMemo(() => {
@@ -524,7 +526,7 @@ const ManageRawMaterials = () => {
                     {i.unit || 'RM'}
                   </div>
                   <div className="min-w-0">
-                    <div className="text-sm font-bold text-zinc-100 truncate">{i.name}</div>
+                    <div className="text-sm font-bold text-zinc-100 truncate">{i.name}{i.brand ? ` (${i.brand})` : ''}</div>
                     <div className="text-xs text-zinc-400">
                       {i.category || 'General'} • {i.stock_quantity || 0} {i.unit}
                       {i.days_since_archived !== undefined && (

@@ -8,6 +8,25 @@ import * as recipesService from "./recipesService.js";
 
 const STOCK_EPSILON = 1e-9;
 
+// phase14_pos_checkout.sql: whole checkout in one DB transaction. null = function not installed yet.
+let hasPosCheckoutRpc = null;
+const runCheckoutRpc = async (args) => {
+  if (hasPosCheckoutRpc === false) return null;
+  const { data, error } = await supabase.rpc("pos_checkout", args);
+  if (error) {
+    if (error.code === "PGRST202" || error.code === "42883") {
+      hasPosCheckoutRpc = false;
+      return null;
+    }
+    const match = /^PT(\d{3})$/.exec(String(error.code || ""));
+    const err = new Error(error.message || "Checkout failed.");
+    err.status = match ? Number(match[1]) : 500;
+    throw err;
+  }
+  hasPosCheckoutRpc = true;
+  return data;
+};
+
 const roundStock = (value) => Math.max(0, Math.round(value * 1e6) / 1e6);
 
 // Pure: next stock after applying delta, or null when a decrement would go negative.
@@ -655,7 +674,24 @@ export const createSale = async ({
   const appliedProductDeductions = [];
   const appliedIngredientDeductions = [];
 
-  try {
+  const atomic = await runCheckoutRpc({
+    p_sale: { ...baseSaleData, order_type: normalizedOrderType },
+    p_items: baseSaleItems.map(({ _modifiers, ...rest }) => ({ ...rest, modifiers: _modifiers || null })),
+    p_products: pIds.map((pid) => ({ product_id: pid, qty: requiredProducts[pid].qty })),
+    p_ingredients: iIds.map((iid) => ({ ingredient_id: iid, qty: requiredIngredients[iid].qty })),
+    p_today: getManilaDateString()
+  });
+  if (atomic) {
+    sale = atomic.sale;
+    for (const p of atomic.products || []) requiredProducts[p.product_id].newStock = Number(p.newStock);
+    for (const i of atomic.ingredients || []) {
+      requiredIngredients[i.ingredient_id].newStock = Number(i.newTotalStock);
+      requiredIngredients[i.ingredient_id].deductedBatches = i.deductedBatches || [];
+    }
+  }
+
+  // Old step-by-step path with in-code rollback; used until phase14 is installed.
+  if (!sale) try {
     // Use the native order_type column when it exists; otherwise insert without it.
     if (hasNativeSalesOrderTypeCol !== false) {
       const resWithOrderType = await supabase

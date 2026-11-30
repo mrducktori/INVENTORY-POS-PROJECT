@@ -114,8 +114,8 @@ const PosVoidRefundSection = () => {
 
     const cleanUsername = managerUsername.trim();
     if (authMode === 'PIN') {
-      if (!/^\d{4,8}$/.test(managerPin)) {
-        setModalError('Enter the Manager PIN (4 to 8 digits).');
+      if (!/^\d{6,8}$/.test(managerPin)) {
+        setModalError('Enter the Manager PIN (6 to 8 digits).');
         return;
       }
     } else {
@@ -450,7 +450,7 @@ const PosVoidRefundSection = () => {
                       disabled={submitting}
                       value={managerPin}
                       onChange={(e) => setManagerPin(e.target.value.replace(/\D/g, ''))}
-                      placeholder="4 to 8 digits"
+                      placeholder="6 to 8 digits"
                       className="px-3 py-2 border border-gray-300 rounded-lg text-sm font-medium tracking-widest focus:outline-none focus:ring-2 focus:ring-gray-900"
                     />
                   </div>

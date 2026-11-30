@@ -239,7 +239,7 @@ const FeatureSwitches = () => {
               disabled={saving}
               value={authSecret}
               onChange={(e) => setAuthSecret(authMode === 'PIN' ? e.target.value.replace(/[^0-9]/g, '') : e.target.value)}
-              placeholder={authMode === 'PIN' ? 'Manager PIN (4 to 8 digits)' : 'Your password'}
+              placeholder={authMode === 'PIN' ? 'Manager PIN (6 to 8 digits)' : 'Your password'}
               aria-label={authMode === 'PIN' ? 'Manager PIN' : 'Password'}
               className="w-full px-3 py-2 border border-zinc-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-zinc-900"
             />

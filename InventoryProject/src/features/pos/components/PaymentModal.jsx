@@ -396,8 +396,8 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
       return;
     }
 
-    if (discountType === 'CUSTOM' && !/^\d{4,8}$/.test(managerPin)) {
-      setError('Enter a valid 4-8 digit Manager PIN to apply a custom discount.');
+    if (discountType === 'CUSTOM' && !/^\d{6,8}$/.test(managerPin)) {
+      setError('Enter a valid 6-8 digit Manager PIN to apply a custom discount.');
       return;
     }
 
@@ -790,7 +790,7 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
                     inputMode="numeric"
                     autoComplete="off"
                     maxLength={8}
-                    placeholder="Manager PIN (4-8 digits) *"
+                    placeholder="Manager PIN (6-8 digits) *"
                     value={managerPin}
                     onChange={(e) => setManagerPin(e.target.value.replace(/\D/g, ''))}
                     className="w-full px-3 py-1.5 text-sm font-semibold bg-white border border-gray-300 rounded-lg focus:outline-none focus:border-gray-900"
