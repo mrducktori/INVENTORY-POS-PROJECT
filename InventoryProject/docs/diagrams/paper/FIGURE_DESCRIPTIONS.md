@@ -1,7 +1,7 @@
 # Paper text for the updated DFDs and flowcharts
 
 Stocktake, Shift X/Z, and Manager PINs are left out on purpose (experimental).
-Files: `dfd/` (`DFD_Level0` and one whole `DFD_Level1`) and `flowcharts/` (22 parts). Each has PNG and SVG. Black lines are core flows, blue lines are Supplier Portal, public menu, and Gemini AI flows.
+Files: `dfd/` (`DFD_Level0` and one whole `DFD_Level1`) and `flowcharts/` (22 parts). Each has PNG and SVG.
 
 ---
 
@@ -17,7 +17,7 @@ The system communicates with the **Supplier** by sending purchase orders, delive
 
 ## Dataflow Diagram Level 1 (`dfd/DFD_Level1`)
 
-The Level 1 Data Flow Diagram presents the internal processes and data stores of the system. The diagram decomposes the main system into nine processes. Black lines show the core POS, inventory, wastage, access control, and reporting flows, and blue lines show the Supplier Portal, public menu, and Gemini AI flows.
+The Level 1 Data Flow Diagram presents the internal processes and data stores of the system. The diagram decomposes the main system into nine processes.
 
 - **1.0 Authenticate User:** Verifies the login credentials of Staff, Admin/Owner, and Supplier accounts. It checks the user account, role, and permissions in the User Database, applies the login lockout and single-session rules, applies the Owner's feature switches, and returns the login result and access scope.
 - **2.0 POS and Transaction:** Handles sales. It receives orders, discount details, and payments from the Staff/Cashier, reads product, recipe, stock, payment method, and discount settings, and sends GCash receipt images to the Gemini API to read reference numbers. After a successful sale it saves the sale, items, payments, and queue tickets, deducts ingredients and product stock (using first-expiry-first-out batches), and returns the receipt. It also processes void requests approved by an Admin/Owner and moves voided ingredients to the wastage log.
