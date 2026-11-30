@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Ingredient Dropdown Z-Index Fix, Product Photos & Per-Size Recipes - 2026-12-01]
+- **Fixed invisible ingredient dropdown inside modals (`src/components/shared/SearchableIngredientSelect.jsx`)**: Raised the portaled dropdown `zIndex` from `2000` to `99998` so it renders above modals (`z-[9999]`–`z-[99990]`, including `CategorySettingsModal`, `ModifyProductModal`, `PurchaseOrderForm`, and `PosSettingsModal`) while staying below confirmation/notice overlays.
+- **Completed active product photos & per-size recipe quantities (Supabase data)**: Added studio product photos to `cms-images` for the 6 active products missing `image_url`, and populated proportional `size_quantities` across 140 drink recipe rows (`COFFEE`, `FRAPPE`, `FRUIT DRINKS`, `MILK TEA`).
+
 ## [Security Audit Rounds 1-3, Forecasting Rework, Supplier Approval & Raw-Material Brand - 2026-12-01]
 - **Security audit fixes**: `npm audit fix` (0 vulnerabilities); permission guards on inventory/purchasing/users/requests read routes (requests scoped to the caller); image uploads checked by magic bytes with an 8MB cap; e-wallet checkouts serialized by an in-process lock so one GCash reference cannot be used twice at the same moment (single server instance only); login 401 no longer returns `attemptsLeft`; new Manager PINs and all PIN prompts require 6-8 digits (older 4-5 digit PINs must be reset); explicit helmet CSP for the served `dist/`; removed the unused browser Supabase client and its dependency.
 - **Optional one-transaction checkout (`docs/database/phase14_pos_checkout.sql`, `posService.js`)**: when the `pos_checkout` SQL function is installed, the sale, items, product stock and ingredient batches are written in one database transaction. Until it is installed the old step-by-step checkout with in-code rollback is used. Not yet run against a database.

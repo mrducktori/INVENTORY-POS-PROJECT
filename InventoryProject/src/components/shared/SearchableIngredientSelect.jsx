@@ -274,7 +274,7 @@ const SearchableIngredientSelect = ({
             left: menuPos.left,
             width: menuPos.width,
             [menuPos.up ? 'bottom' : 'top']: menuPos.y,
-            zIndex: 2000,
+            zIndex: 99998,
             maxHeight: menuPos.maxH
           }}
           className="flex flex-col bg-white border border-gray-200 rounded-xl shadow-xl overflow-hidden fade-in"
