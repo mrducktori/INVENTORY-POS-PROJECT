@@ -3,6 +3,7 @@ import { logAudit } from "../utils/auditHelper.js";
 import { getManilaDate, getManilaDateOnly } from "../utils/dateUtils.js";
 import { LIMITS, validateNumberBound, validateTextLength } from "../utils/validationHelper.js";
 import { randomUUID } from "node:crypto";
+import { findSimilarName, normalizeName } from "../utils/stringHelper.js";
 import * as batchService from "./batchService.js";
 
 const PO_EXPIRIES_STORE_KEY = "po_item_expiries_store";
@@ -1572,14 +1573,14 @@ export const getSupplierOwnCatalogForUser = async (user) => {
           default_purchase_unit,
           default_conversion_factor,
           default_price,
-          ingredients ( id, name, unit, category )
+          ingredients ( id, name, brand, unit, category )
         )
       `)
       .eq('id', supplierId)
       .single(),
     supabase
       .from('ingredients')
-      .select('id, name, unit, category, purchase_unit, conversion_factor')
+      .select('id, name, brand, unit, category, purchase_unit, conversion_factor')
       .eq('is_archived', false)
       .order('name')
   ]);
@@ -1594,11 +1595,16 @@ export const getSupplierOwnCatalogForUser = async (user) => {
   return { ...data, available_ingredients, material_requests };
 };
 
-const findActiveIngredientByName = async (cleanName) => {
-  const { data, error } = await supabase.from('ingredients').select('id, name').eq('is_archived', false);
+const sameText = (a, b) => String(a || '').trim().replace(/\s+/g, ' ').toLowerCase() === String(b || '').trim().replace(/\s+/g, ' ').toLowerCase();
+
+// Same name AND same brand ("" = no brand): a different brand is a different raw material.
+const findActiveIngredient = async (cleanName, brand) => {
+  const { data, error } = await supabase.from('ingredients').select('id, name, brand').eq('is_archived', false);
   if (error) throw error;
-  return (data || []).find((x) => String(x.name || '').trim().replace(/\s+/g, ' ').toLowerCase() === cleanName.toLowerCase());
+  return (data || []).find((x) => sameText(x.name, cleanName) && sameText(x.brand, brand));
 };
+
+const describeItem = (x) => (x.brand ? `${x.name} (${x.brand})` : x.name);
 
 const insertIngredientRow = async (f) => {
   const unitCost = f.price > 0 ? Math.round((f.price / f.conversion_factor) * 10000) / 10000 : 0;
@@ -1606,6 +1612,7 @@ const insertIngredientRow = async (f) => {
     .from('ingredients')
     .insert([{
       name: f.name,
+      brand: f.brand || null,
       category: f.category,
       unit: f.unit,
       stock_quantity: 0,
@@ -1616,10 +1623,10 @@ const insertIngredientRow = async (f) => {
       unit_cost: unitCost,
       is_archived: false
     }])
-    .select('id, name, unit, category, purchase_unit, conversion_factor')
+    .select('id, name, brand, unit, category, purchase_unit, conversion_factor')
     .single();
   if (error) {
-    if (error.code === '23505') throw httpErr(409, `"${f.name}" already exists in the store catalog.`);
+    if (error.code === '23505') throw httpErr(409, `"${describeItem(f)}" already exists in the store catalog.`);
     throw error;
   }
   return data;
@@ -1647,6 +1654,7 @@ export const addSupplierCatalogItemForUser = async (user, body = {}) => {
     const name = validateTextLength(new_ingredient.name, { label: 'Item name', min: 2, max: 100, required: true }).replace(/\s+/g, ' ');
     const fields = {
       name,
+      brand: validateTextLength(new_ingredient.brand, { label: 'Brand', min: 0, max: 60, required: false }) || null,
       category: String(new_ingredient.category || 'GENERAL').trim().toUpperCase().slice(0, 60) || 'GENERAL',
       unit: validateTextLength(new_ingredient.unit || 'G', { label: 'Base unit', min: 1, max: 20, required: true }).toUpperCase(),
       conversion_factor: validateNumberBound(new_ingredient.conversion_factor ?? default_conversion_factor ?? 1, {
@@ -1658,12 +1666,12 @@ export const addSupplierCatalogItemForUser = async (user, body = {}) => {
       purchase_unit: validateTextLength(default_purchase_unit || new_ingredient.purchase_unit || 'Pack', { label: 'Purchase unit', min: 1, max: 40, required: true }),
       price
     };
-    const existing = await findActiveIngredientByName(fields.name);
-    if (existing) throw httpErr(409, `"${existing.name}" already exists in the store catalog. Select it under Store Catalog instead.`);
+    const existing = await findActiveIngredient(fields.name, fields.brand);
+    if (existing) throw httpErr(409, `"${describeItem(existing)}" already exists in the store catalog. Select it under Store Catalog instead.`);
 
     const request = await updateMaterialRequests((list) => {
-      if (list.some((r) => r.status === 'PENDING' && r.name.toLowerCase() === fields.name.toLowerCase())) {
-        throw httpErr(409, `"${fields.name}" is already waiting for the shop's approval.`);
+      if (list.some((r) => r.status === 'PENDING' && sameText(r.name, fields.name) && sameText(r.brand, fields.brand))) {
+        throw httpErr(409, `"${describeItem(fields)}" is already waiting for the shop's approval.`);
       }
       // Reviewed (rejected) requests are only history: make room by dropping the oldest of them.
       while (list.length >= MAX_MATERIAL_REQUESTS) {
@@ -1683,7 +1691,7 @@ export const addSupplierCatalogItemForUser = async (user, body = {}) => {
   if (!UUID_RE.test(String(ingredient_id))) throw httpErr(400, 'Invalid ingredient_id format.');
   const { data: targetIngredient, error: ingErr } = await supabase
     .from('ingredients')
-    .select('id, name, unit, category, purchase_unit, conversion_factor, is_archived')
+    .select('id, name, brand, unit, category, purchase_unit, conversion_factor, cost_per_purchase_unit, is_archived')
     .eq('id', ingredient_id)
     .single();
   if (ingErr || !targetIngredient || targetIngredient.is_archived) {
@@ -1719,12 +1727,14 @@ export const addSupplierCatalogItemForUser = async (user, body = {}) => {
       default_purchase_unit,
       default_conversion_factor,
       default_price,
-      ingredients ( id, name, unit, category )
+      ingredients ( id, name, brand, unit, category )
     `)
     .single();
   if (insertErr) throw insertErr;
 
-  if (price > 0) {
+  // The supplier's price lives on their own catalog entry (POs use it). It only seeds the shop's cost
+  // when none is set yet, so one supplier cannot overwrite what the shop already pays.
+  if (price > 0 && !(Number(targetIngredient.cost_per_purchase_unit) > 0)) {
     const unitCost = Math.round((price / convFactor) * 10000) / 10000;
     await supabase
       .from('ingredients')
@@ -1739,7 +1749,7 @@ export const addSupplierCatalogItemForUser = async (user, body = {}) => {
     is_new_material: false,
     added_item: {
       ingredient_id: targetIngredient.id,
-      ingredient_name: targetIngredient.name,
+      ingredient_name: describeItem(targetIngredient),
       new_price: price,
       new_unit: cleanPurchaseUnit,
       is_new_material: false,
@@ -1748,17 +1758,75 @@ export const addSupplierCatalogItemForUser = async (user, body = {}) => {
   };
 };
 
+/**
+ * Supplier typing a new material name: up to 5 close matches from the store catalog, so duplicates are caught
+ * before submitting. Never returns the whole catalog, other suppliers' names, or prices.
+ */
+export const getMaterialSuggestionsForUser = async (user, { name = '', brand = '' } = {}) => {
+  const supplierId = await resolveSupplierIdForUser(user);
+  const query = String(name).trim().slice(0, 100);
+  const q = normalizeName(query);
+  if (q.length < 2) return [];
+  const [{ data: ings, error }, { data: mine, error: mineErr }] = await Promise.all([
+    supabase.from('ingredients').select('id, name, brand, category, unit').eq('is_archived', false),
+    supabase.from('supplier_ingredients').select('ingredient_id').eq('supplier_id', supplierId)
+  ]);
+  if (error) throw error;
+  if (mineErr) throw mineErr;
+  const mineIds = new Set((mine || []).map((r) => String(r.ingredient_id)));
+  const rank = { exact: 0, same_name: 1, similar: 2 };
+  return (ings || [])
+    .map((i) => {
+      const n = normalizeName(i.name);
+      let match = null;
+      if (n === q) match = sameText(i.brand, brand) ? 'exact' : 'same_name';
+      else if ((n.length >= 3 && q.includes(n)) || (q.length >= 3 && n.includes(q)) || findSimilarName(query, [i.name])) match = 'similar';
+      return match && { id: i.id, name: i.name, brand: i.brand || null, category: i.category, unit: i.unit, match, in_catalog: mineIds.has(String(i.id)) };
+    })
+    .filter(Boolean)
+    .sort((a, b) => rank[a.match] - rank[b.match])
+    .slice(0, 5);
+};
+
 /** Shop side: requests still waiting for a decision. */
 export const listPendingMaterialRequests = async () =>
   (await getMaterialRequests()).filter((r) => r.status === 'PENDING');
 
 /** Owner/Admin approves: the raw material is created and linked to the requesting supplier. */
-export const approveMaterialRequest = async (requestId) => updateMaterialRequests(async (list) => {
+export const approveMaterialRequest = async (requestId, existingIngredientId = null) => updateMaterialRequests(async (list) => {
   const idx = list.findIndex((r) => r.id === requestId && r.status === 'PENDING');
   if (idx < 0) throw httpErr(404, 'Request not found or already reviewed.');
   const req = list[idx];
-  const existing = await findActiveIngredientByName(req.name);
-  if (existing) throw httpErr(409, `"${existing.name}" already exists in the inventory. Reject this request and ask the supplier to pick the existing item.`);
+
+  // "Approve as existing": link the supplier to a raw material the shop already has instead of creating a duplicate.
+  if (existingIngredientId) {
+    const { data: target, error: tErr } = await supabase
+      .from('ingredients')
+      .select('id, name, brand, unit, is_archived')
+      .eq('id', existingIngredientId)
+      .maybeSingle();
+    if (tErr) throw tErr;
+    if (!target || target.is_archived) throw httpErr(404, 'That raw material was not found or is archived.');
+    if (!sameText(target.unit, req.unit)) {
+      throw httpErr(409, `"${describeItem(target)}" is counted in ${target.unit}, but this request is in ${req.unit}. Reject it and ask the supplier to re-request with the right unit.`);
+    }
+    const { data: linked } = await supabase.from('supplier_ingredients').select('ingredient_id')
+      .match({ supplier_id: req.supplier_id, ingredient_id: target.id }).maybeSingle();
+    if (linked) throw httpErr(409, `"${describeItem(target)}" is already in this supplier's catalog. Reject the request instead.`);
+    const { error: linkErr } = await supabase.from('supplier_ingredients').insert([{
+      supplier_id: req.supplier_id,
+      ingredient_id: target.id,
+      default_purchase_unit: req.purchase_unit,
+      default_conversion_factor: req.conversion_factor,
+      default_price: req.price
+    }]);
+    if (linkErr) throw linkErr;
+    list.splice(idx, 1);
+    return { request: req, ingredient: target, linked_existing: true };
+  }
+
+  const existing = await findActiveIngredient(req.name, req.brand);
+  if (existing) throw httpErr(409, `"${describeItem(existing)}" already exists in the inventory. Use "Approve as existing" to link the supplier to it, or reject this request.`);
 
   const ingredient = await insertIngredientRow(req);
   const { error: linkErr } = await supabase.from('supplier_ingredients').insert([{

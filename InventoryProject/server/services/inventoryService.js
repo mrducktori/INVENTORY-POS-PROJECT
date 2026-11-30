@@ -117,8 +117,14 @@ const validateIngredientInput = (payload, { isUpdate = false } = {}) => {
       })
     : undefined;
 
+  // Optional brand: same name + category is only a duplicate within the same brand.
+  const brand = payload.brand === undefined
+    ? undefined
+    : (validateTextLength(payload.brand, { label: 'Brand', min: 0, max: 60, required: false }) || null);
+
   return {
     name,
+    brand,
     category,
     low_stock_alert,
     stock_quantity,
@@ -128,10 +134,10 @@ const validateIngredientInput = (payload, { isUpdate = false } = {}) => {
   };
 };
 
-const assertNoIngredientDuplicate = async ({ name, category, excludeId = null, force = false }) => {
+const assertNoIngredientDuplicate = async ({ name, category, brand, excludeId = null, force = false }) => {
   const { data: existingIngredients, error } = await supabase
     .from("ingredients")
-    .select("id, name, category, is_archived");
+    .select("id, name, category, brand, is_archived");
   if (error) throw error;
 
   let effectiveCategory = category;
@@ -140,7 +146,12 @@ const assertNoIngredientDuplicate = async ({ name, category, excludeId = null, f
     effectiveCategory = current?.category ?? null;
   }
 
-  const dup = checkCompositeDuplicate(name, effectiveCategory, existingIngredients || [], excludeId);
+  let effectiveBrand = brand;
+  if (effectiveBrand === undefined && excludeId !== null && excludeId !== undefined) {
+    effectiveBrand = (existingIngredients || []).find((i) => String(i.id) === String(excludeId))?.brand ?? null;
+  }
+
+  const dup = checkCompositeDuplicate(name, effectiveCategory, existingIngredients || [], excludeId, { brand: effectiveBrand });
   if (!dup) return;
 
   if (dup.isHardDuplicate) {
@@ -180,10 +191,12 @@ export const createIngredient = async ({
   unit_cost,
   is_perishable,
   default_shelf_life_days,
+  brand,
   force_create
 }) => {
   const validated = validateIngredientInput({
     name,
+    brand,
     category,
     stock_quantity,
     low_stock_alert,
@@ -211,6 +224,7 @@ export const createIngredient = async ({
   await assertNoIngredientDuplicate({
     name: validated.name,
     category: validated.category,
+    brand: validated.brand,
     force: Boolean(force_create)
   });
 
@@ -223,6 +237,7 @@ export const createIngredient = async ({
 
   const insertPayload = {
     name: validated.name,
+    brand: validated.brand ?? null,
     unit,
     category: validated.category,
     image_url,
@@ -274,9 +289,9 @@ export const createIngredient = async ({
 
 // stock_quantity is excluded: stock changes only via receiveStock() (add) or the POS/wastage flow
 // (subtract).
-export const updateIngredient = async (id, { name, unit, category, low_stock_alert, image_url, purchase_unit, conversion_factor, cost_per_purchase_unit, unit_cost, is_perishable, default_shelf_life_days, force_update }) => {
+export const updateIngredient = async (id, { name, brand, unit, category, low_stock_alert, image_url, purchase_unit, conversion_factor, cost_per_purchase_unit, unit_cost, is_perishable, default_shelf_life_days, force_update }) => {
   const validated = validateIngredientInput(
-    { name, category, low_stock_alert, conversion_factor, cost_per_purchase_unit, unit_cost },
+    { name, brand, category, low_stock_alert, conversion_factor, cost_per_purchase_unit, unit_cost },
     { isUpdate: true }
   );
 
@@ -299,6 +314,7 @@ export const updateIngredient = async (id, { name, unit, category, low_stock_ale
   await assertNoIngredientDuplicate({
     name: validated.name,
     category: validated.category,
+    brand: validated.brand,
     excludeId: id,
     force: Boolean(force_update)
   });
@@ -306,6 +322,7 @@ export const updateIngredient = async (id, { name, unit, category, low_stock_ale
   const updatePayload = { name: validated.name, unit, image_url };
   if (validated.low_stock_alert !== undefined) updatePayload.low_stock_alert = validated.low_stock_alert;
   if (validated.category !== undefined) updatePayload.category = validated.category;
+  if (validated.brand !== undefined) updatePayload.brand = validated.brand;
 
   // Purchase-order defaults, when provided, also keep unit_cost in sync.
   if (purchase_unit !== undefined) updatePayload.purchase_unit = purchase_unit;

@@ -155,8 +155,18 @@ export async function getMaterialRequests() {
   return apiCall("/purchasing/material-requests", { method: "GET" });
 }
 
-export async function approveMaterialRequest(id) {
-  return apiCall(`/purchasing/material-requests/${encodeURIComponent(id)}/approve`, { method: "POST" });
+/** existingIngredientId: link the supplier to a raw material the shop already has instead of creating a new one. */
+export async function approveMaterialRequest(id, existingIngredientId = null) {
+  return apiCall(`/purchasing/material-requests/${encodeURIComponent(id)}/approve`, {
+    method: "POST",
+    body: JSON.stringify({ existing_ingredient_id: existingIngredientId })
+  });
+}
+
+/** Supplier: up to 5 close matches from the store catalog while typing a new product name. */
+export async function getMaterialSuggestions(name, brand = "") {
+  const qs = new URLSearchParams({ name, brand }).toString();
+  return apiCall(`/purchasing/my-catalog/suggestions?${qs}`, { method: "GET" });
 }
 
 export async function rejectMaterialRequest(id, reason) {

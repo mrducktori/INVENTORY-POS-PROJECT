@@ -40,6 +40,7 @@ router.get("/my-catalog", requireAuth, requireRole('Supplier'), requirePoFeature
 router.put("/my-catalog/prices", requireAuth, requireRole('Supplier'), requirePoFeature, purchasingController.updateSupplierOwnCatalog);
 router.post("/my-catalog/items", requireAuth, requireRole('Supplier'), requirePoFeature, purchasingController.addSupplierCatalogItem);
 router.delete("/my-catalog/items/:ingredientId", requireAuth, requireRole('Supplier'), requirePoFeature, purchasingController.removeSupplierCatalogItem);
+router.get("/my-catalog/suggestions", requireAuth, requireRole('Supplier'), requirePoFeature, purchasingController.getMaterialSuggestions);
 // A supplier can withdraw their own raw-material request (pending or rejected).
 router.delete("/my-catalog/requests/:id", requireAuth, requireRole('Supplier'), requirePoFeature, purchasingController.cancelMaterialRequest);
 

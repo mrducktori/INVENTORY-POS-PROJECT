@@ -473,12 +473,17 @@ export const getMaterialRequests = async (req, res) => {
 
 export const approveMaterialRequest = async (req, res) => {
   try {
-    const result = await purchasingService.approveMaterialRequest(req.params.id);
+    const existingId = req.body?.existing_ingredient_id || null;
+    if (existingId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(existingId))) {
+      return res.status(400).json({ error: 'Invalid existing_ingredient_id format.' });
+    }
+    const result = await purchasingService.approveMaterialRequest(req.params.id, existingId);
     await logAudit('SUPPLIER_MATERIAL_APPROVED', req.user.id, {
       supplier_id: result.request.supplier_id,
       supplier_name: result.request.supplier_name,
       item_name: result.request.name,
-      ingredient_id: result.ingredient.id
+      ingredient_id: result.ingredient.id,
+      linked_existing: Boolean(result.linked_existing)
     });
     invalidateAnalyticsCache();
     res.json(result);
@@ -497,6 +502,15 @@ export const rejectMaterialRequest = async (req, res) => {
       reason: request.reject_reason
     });
     res.json({ success: true, request });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+};
+
+// Close matches from the store catalog while a supplier types a new material name (never the full list).
+export const getMaterialSuggestions = async (req, res) => {
+  try {
+    res.json(await purchasingService.getMaterialSuggestionsForUser(req.user, { name: req.query.name, brand: req.query.brand }));
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message });
   }

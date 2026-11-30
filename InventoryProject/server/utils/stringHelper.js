@@ -103,10 +103,12 @@ export const checkCompositeDuplicate = (
   newCategory,
   existingItems,
   excludeId = null,
-  { allowExactDuplicateWithWarning = false } = {}
+  { allowExactDuplicateWithWarning = false, brand = '' } = {}
 ) => {
   const candidates = (existingItems || []).filter(
-    (item) => item && (excludeId === null || excludeId === undefined || String(item.id) !== String(excludeId))
+    // Items of a different brand are different items, so they never count as duplicates.
+    (item) => item && cleanLowerName(item.brand) === cleanLowerName(brand)
+      && (excludeId === null || excludeId === undefined || String(item.id) !== String(excludeId))
   );
   // Active items win over archived ones when both match.
   const ordered = [

@@ -28,6 +28,7 @@ const ManageRawMaterials = () => {
     formData, handleInputChange,
     selectedIngredient, setSelectedIngredient,
     editName, setEditName,
+    editBrand, setEditBrand,
     editUnit, setEditUnit,
     editAlert, setEditAlert,
     editQuantity,
@@ -77,7 +78,7 @@ const ManageRawMaterials = () => {
   const filteredList = useMemo(() => {
     const term = (searchTerm || '').trim().toLowerCase();
     return ingredients.filter(i => {
-      const matchSearch = !term || (i.name || '').toLowerCase().includes(term) || (i.category || '').toLowerCase().includes(term);
+      const matchSearch = !term || (i.name || '').toLowerCase().includes(term) || (i.brand || '').toLowerCase().includes(term) || (i.category || '').toLowerCase().includes(term);
       const matchStatus = statusFilter === 'ALL' ? true : statusFilter === 'ACTIVE' ? !i.is_archived : i.is_archived;
       const matchCategory = categoryFilter === 'ALL' ? true : i.category === categoryFilter;
       return matchSearch && matchStatus && matchCategory;
@@ -192,6 +193,19 @@ const ManageRawMaterials = () => {
                     placeholder="e.g. COFFEE BEANS"
                     className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg text-sm font-medium focus:outline-none focus:bg-white focus:border-gray-900 focus:ring-1 focus:ring-gray-900 transition-colors uppercase"
                     required
+                  />
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs font-semibold text-gray-600 uppercase tracking-wider">Brand (optional)</label>
+                  <input
+                    type="text"
+                    name="brand"
+                    maxLength={60}
+                    value={formData.brand}
+                    onChange={handleInputChange}
+                    placeholder="e.g. NESTLE"
+                    className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg text-sm font-medium focus:outline-none focus:bg-white focus:border-gray-900 focus:ring-1 focus:ring-gray-900 transition-colors"
                   />
                 </div>
 
@@ -362,6 +376,7 @@ const ManageRawMaterials = () => {
                           <tr key={i.id} className="hover:bg-gray-50/50 transition-colors group">
                             <td className="px-4 py-3.5 sticky left-0 z-10 bg-white group-hover:bg-gray-50 transition-colors shadow-[1px_0_0_0_#f3f4f6]">
                               <strong className="text-sm font-bold text-gray-900 block">{i.name}</strong>
+                              {i.brand && <span className="text-[11px] text-gray-500 block">Brand: {i.brand}</span>}
                               <span className="text-[11px] font-medium text-gray-500">
                                 {i.is_perishable !== false
                                   ? `Perishable • ${i.default_shelf_life_days ? `${i.default_shelf_life_days}d shelf life` : 'no default shelf life'}`
@@ -583,6 +598,7 @@ const ManageRawMaterials = () => {
                           </span>
                         </div>
                         <h3 className="m-0 text-base font-bold text-gray-900 leading-tight mb-2">{i.name}</h3>
+                        {i.brand && <span className="text-[11px] text-gray-500 block -mt-1 mb-2">Brand: {i.brand}</span>}
                       </div>
                       <div className="flex border-t border-gray-100 bg-gray-50/50 items-center justify-between px-5 py-3 mt-auto">
                         <span className="text-sm font-extrabold text-gray-900">
@@ -668,6 +684,17 @@ const ManageRawMaterials = () => {
                     onChange={e => setEditName(e.target.value)}
                     className="w-full px-4 py-2.5 bg-gray-50 border border-gray-300 rounded-lg text-sm md:text-base font-semibold focus:outline-none focus:bg-white focus:border-gray-900 focus:ring-1 focus:ring-gray-900 transition-colors"
                     required
+                  />
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs md:text-sm font-bold text-gray-700 uppercase tracking-wider">Brand (optional)</label>
+                  <input
+                    type="text"
+                    maxLength={60}
+                    value={editBrand}
+                    onChange={e => setEditBrand(e.target.value)}
+                    className="w-full px-4 py-2.5 bg-gray-50 border border-gray-300 rounded-lg text-sm md:text-base font-semibold focus:outline-none focus:bg-white focus:border-gray-900 focus:ring-1 focus:ring-gray-900 transition-colors"
                   />
                 </div>
 

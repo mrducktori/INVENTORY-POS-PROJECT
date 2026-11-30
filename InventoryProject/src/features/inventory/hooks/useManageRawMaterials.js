@@ -37,6 +37,7 @@ export const useManageRawMaterials = () => {
 
   const [formData, setFormData] = useState({
     name: '',
+    brand: '',
     unit: '',
     category: '',
     low_stock_alert: '',
@@ -46,6 +47,7 @@ export const useManageRawMaterials = () => {
 
   const [selectedIngredient, setSelectedIngredient] = useState(null);
   const [editName, setEditName] = useState('');
+  const [editBrand, setEditBrand] = useState('');
   const [editUnit, setEditUnit] = useState('');
   const [editAlert, setEditAlert] = useState('');
   const [editQuantity, setEditQuantity] = useState('');
@@ -120,6 +122,12 @@ export const useManageRawMaterials = () => {
     setFormData(prev => ({ ...prev, [name]: type === 'checkbox' ? checked : value }));
   };
 
+  // Same name+category in a different brand is a different item (matches the server rule).
+  const sameBrandOnly = (brand, excludeId) => {
+    const b = String(brand || '').trim().toLowerCase();
+    return ingredients.filter(i => String(i.id) === String(excludeId) || String(i.brand || '').trim().toLowerCase() === b);
+  };
+
   const handleAddIngredient = async (e, forceCreate = false) => {
     if (e) e.preventDefault();
     const newName = String(formData.name || '').trim().toUpperCase();
@@ -170,7 +178,7 @@ export const useManageRawMaterials = () => {
     }
 
     if (!forceCreate) {
-      const similarityMatch = checkDuplicateOrSimilar(formData.name, ingredients, null, trimmedCategory);
+      const similarityMatch = checkDuplicateOrSimilar(formData.name, sameBrandOnly(formData.brand), null, trimmedCategory);
       if (similarityMatch?.isHardDuplicate) {
         setMessage(`Error: "${similarityMatch.matchName}" already exists under category "${similarityMatch.matchCategory}". Duplicate items in the same category are not allowed.`);
         return;
@@ -194,6 +202,7 @@ export const useManageRawMaterials = () => {
     try {
       await createIngredient({
         name: newName,
+        brand: String(formData.brand || '').trim(),
         unit: newUnit,
         category: trimmedCategory,
         low_stock_alert: alertCheck.numericValue,
@@ -382,7 +391,7 @@ export const useManageRawMaterials = () => {
     }
 
     if (!forceUpdate) {
-      const similarityMatch = checkDuplicateOrSimilar(editName, ingredients, selectedIngredient.id, trimmedCategory);
+      const similarityMatch = checkDuplicateOrSimilar(editName, sameBrandOnly(editBrand, selectedIngredient.id), selectedIngredient.id, trimmedCategory);
       if (similarityMatch?.isHardDuplicate) {
         setMessage(`Error: "${similarityMatch.matchName}" already exists under category "${similarityMatch.matchCategory}". Duplicate items in the same category are not allowed.`);
         return;
@@ -406,6 +415,7 @@ export const useManageRawMaterials = () => {
     try {
       await updateIngredient(selectedIngredient.id, {
         name: updatedName,
+        brand: String(editBrand || '').trim(),
         unit: updatedUnit,
         category: trimmedCategory,
         low_stock_alert: alertCheck.numericValue,
@@ -444,12 +454,12 @@ export const useManageRawMaterials = () => {
   // Snapshot of the edit fields taken when the modal opens; used for the unsaved-changes guard.
   const [editBase, setEditBase] = useState(null);
   const applyEdit = (v) => {
-    setEditName(v.name); setEditCategory(v.category); setEditUnit(v.unit); setEditAlert(v.alert);
+    setEditName(v.name); setEditBrand(v.brand); setEditCategory(v.category); setEditUnit(v.unit); setEditAlert(v.alert);
     setEditQuantity(v.quantity); setEditPurchaseUnit(v.purchaseUnit); setEditConversionFactor(v.conversionFactor);
     setEditCost(v.cost); setEditIsPerishable(v.isPerishable); setEditShelfLifeDays(v.shelfLifeDays);
   };
   const editCurrent = {
-    name: editName, category: editCategory, unit: editUnit, alert: editAlert, quantity: editQuantity,
+    name: editName, brand: editBrand, category: editCategory, unit: editUnit, alert: editAlert, quantity: editQuantity,
     purchaseUnit: editPurchaseUnit, conversionFactor: editConversionFactor, cost: editCost,
     isPerishable: editIsPerishable, shelfLifeDays: editShelfLifeDays
   };
@@ -463,6 +473,7 @@ export const useManageRawMaterials = () => {
     const override = ingredient.shelf_life_source === 'ITEM' ? ingredient.is_perishable !== false : null;
     const base = {
       name: ingredient.name,
+      brand: ingredient.brand || '',
       category: ingredient.category || '',
       unit: ingredient.unit,
       alert: ingredient.low_stock_alert,
@@ -492,6 +503,7 @@ export const useManageRawMaterials = () => {
     formData, handleInputChange,
     selectedIngredient, setSelectedIngredient,
     editName, setEditName,
+    editBrand, setEditBrand,
     editUnit, setEditUnit,
     editAlert, setEditAlert,
     editQuantity, setEditQuantity,

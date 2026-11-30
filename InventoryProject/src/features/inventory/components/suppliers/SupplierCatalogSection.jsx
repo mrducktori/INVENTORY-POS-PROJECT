@@ -4,7 +4,8 @@ import {
   updateSupplierOwnCatalog,
   addSupplierCatalogItem,
   removeSupplierCatalogItem,
-  cancelMaterialRequest
+  cancelMaterialRequest,
+  getMaterialSuggestions
 } from '../../../../api/purchasingApi';
 import Pagination from '../../../../components/shared/Pagination';
 import { TableSkeleton } from '../../../../components/shared/SkeletonLoader';
@@ -51,6 +52,7 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
     default_purchase_unit: '',
     default_price: '',
     new_name: '',
+    new_brand: '',
     new_category: RAW_MATERIAL_CATEGORIES[0],
     new_unit: 'G',
     new_conversion_factor: '1000'
@@ -103,9 +105,31 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
     return catalog?.supplier_ingredients || [];
   }, [catalog]);
 
+  // Show the brand in the picker so same-named items of different brands can be told apart.
   const availableIngredients = useMemo(() => {
-    return catalog?.available_ingredients || [];
+    return (catalog?.available_ingredients || []).map((i) => (i.brand ? { ...i, name: `${i.name} (${i.brand})` } : i));
   }, [catalog]);
+
+  // Close matches from the store catalog while typing a new product (never the full list).
+  const [suggestions, setSuggestions] = useState([]);
+  useEffect(() => {
+    if (!showAddForm || addMode !== 'NEW' || newItemForm.new_name.trim().length < 2) return undefined;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const found = await getMaterialSuggestions(newItemForm.new_name.trim(), newItemForm.new_brand.trim());
+        if (!cancelled) setSuggestions(found);
+      } catch {
+        if (!cancelled) setSuggestions([]);
+      }
+    }, 300);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [showAddForm, addMode, newItemForm.new_name, newItemForm.new_brand]);
+  const suggestionList = addMode === 'NEW' && newItemForm.new_name.trim().length >= 2 ? suggestions : [];
+  const pickSuggestion = (s) => {
+    setAddMode('EXISTING');
+    handleSelectExistingToAdd(s.id);
+  };
 
   const resetAddForm = () => {
     setNewItemForm({
@@ -113,6 +137,7 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
       default_purchase_unit: '',
       default_price: '',
       new_name: '',
+      new_brand: '',
       new_category: RAW_MATERIAL_CATEGORIES[0],
       new_unit: 'G',
       new_conversion_factor: '1000'
@@ -181,6 +206,7 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
         default_price: priceCheck.numericValue,
         new_ingredient: {
           name: cleanName,
+          brand: String(newItemForm.new_brand || '').trim(),
           category: newItemForm.new_category,
           unit: newItemForm.new_unit,
           purchase_unit: cleanUnit,
@@ -500,7 +526,7 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
           {catalog.material_requests.map((r) => (
             <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
               <div>
-                <span className="font-bold text-zinc-900">{r.name}</span>
+                <span className="font-bold text-zinc-900">{r.name}{r.brand ? ` (${r.brand})` : ''}</span>
                 <span className="text-zinc-500"> · {r.purchase_unit} · ₱{Number(r.price || 0).toLocaleString()}</span>
                 {r.status === 'REJECTED' && r.reject_reason && <div className="text-xs text-rose-700">Reason: {r.reject_reason}</div>}
               </div>
@@ -805,6 +831,17 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
                 />
               </div>
               <div className="flex flex-col gap-1">
+                <label className="text-[11px] font-bold text-zinc-600 uppercase">Brand (optional)</label>
+                <input
+                  type="text"
+                  maxLength={60}
+                  placeholder="e.g. Alaska"
+                  value={newItemForm.new_brand}
+                  onChange={(e) => setNewItemForm((p) => ({ ...p, new_brand: e.target.value }))}
+                  className="px-3 py-2 text-xs font-semibold bg-white border border-gray-300 rounded-lg focus:outline-none focus:border-zinc-900"
+                />
+              </div>
+              <div className="flex flex-col gap-1">
                 <label className="text-[11px] font-bold text-zinc-600 uppercase">Category *</label>
                 <select
                   value={newItemForm.new_category}
@@ -871,6 +908,29 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
                   required
                 />
               </div>
+              {suggestionList.length > 0 && (
+                <div className="sm:col-span-2 lg:col-span-3 rounded-xl border border-amber-200 bg-amber-50 p-3 space-y-1.5">
+                  <div className="text-[11px] font-extrabold uppercase tracking-wider text-amber-900">Already in the store catalog?</div>
+                  {suggestionList.map((s) => (
+                    <div key={s.id} className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-zinc-900">
+                        {s.name}{s.brand ? ` (${s.brand})` : ''}
+                        <span className="text-zinc-500"> · {s.category} · {s.unit} · {s.match === 'exact' ? 'same item' : s.match === 'same_name' ? 'same name, different brand' : 'similar name'}</span>
+                      </span>
+                      {s.in_catalog ? (
+                        <span className="font-bold text-zinc-500">Already in your catalog</span>
+                      ) : (
+                        <button type="button" onClick={() => pickSuggestion(s)} className="px-2.5 py-1 rounded-lg bg-zinc-900 text-white font-bold border-none cursor-pointer">
+                          Add this instead
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                  {suggestionList.some((s) => s.match === 'same_name') && (
+                    <div className="text-[11px] text-amber-900">Selling a different brand? Fill in the Brand field so yours is requested as its own item.</div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -998,7 +1058,7 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
                       className={`hover:bg-gray-50/60 transition-colors ${isModified ? 'bg-amber-50/40' : ''}`}
                     >
                       <td className="py-3.5 px-4">
-                        <div className="font-bold text-gray-900 text-sm">{ing.name || 'Unnamed Material'}</div>
+                        <div className="font-bold text-gray-900 text-sm">{ing.name || 'Unnamed Material'}{ing.brand ? <span className="ml-1.5 text-[11px] font-semibold text-gray-500">({ing.brand})</span> : null}</div>
                         <div className="text-[11px] text-gray-400 font-medium">Base stock unit: {ing.unit || 'unit'}</div>
                       </td>
 

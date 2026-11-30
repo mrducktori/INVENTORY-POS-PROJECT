@@ -4,6 +4,7 @@ Branch `Trying-something-wierd`. Everything below is committed; the last commit 
 The sections further down ("System Review Handoff (2026-11-24)") are the older review, kept for history; many of its items were fixed since.
 
 ## Done this round (newest first)
+- Raw-material brand (optional) + supplier duplicate suggestions. NEW SERVER CODE REQUIRES `docs/database/phase13_ingredient_brand.sql` (adds `ingredients.brand`, swaps the name+category unique index for name+brand+category) — run it BEFORE deploying/running this server or raw-material create/update fails. Different brand = different item. Supplier "New Product" form shows up to 5 close store-catalog matches while typing (`GET /purchasing/my-catalog/suggestions`, never lists suppliers/prices) with an "Add this instead" button. Shop review panel has "Approve as existing" (links the supplier to a same-name, same-base-unit material instead of creating a duplicate). Adding an existing material to a supplier catalog no longer overwrites the material's stored cost (only seeds it when it is 0). Not verified in a browser (needs the SQL applied first).
 - `c952099` Supplier-requested NEW raw materials need shop approval. Stored in a `cms_content` JSON store (`supplier_material_requests_store`, no schema change). Owner/Admin/Custom(with ManageRawMaterials) approve/reject in a panel at the top of Manage Suppliers; suppliers see status + can withdraw. Routes: `/purchasing/material-requests*`, `/purchasing/my-catalog/requests/:id`. Audit events `SUPPLIER_MATERIAL_*`.
 - `285fa63` `/my-catalog*` routes gated by the Purchase Orders switch; `.playwright-mcp/` untracked + ignored.
 - `b4fa7c1` Forecasting: per-day seasonal factor averaged over up to 3 past years (old method repeated one identical week); nightly Gemini adjustment range widened to 0.8–1.25 with weekly totals as context; new Owner/Admin "AI forecast test" panel (Gemini code-execution vs engine vs 4-week average, scored on the last 14 days); daily-sales loading is parallel (cold forecast load ~29 s -> ~6 s).
@@ -13,7 +14,7 @@ The sections further down ("System Review Handoff (2026-11-24)") are the older r
 ## Owner manual steps (not done by code)
 1. Set `SUPABASE_SERVICE_ROLE_KEY` on every server deployment (server refuses to start without it).
 2. Private Storage bucket `pos-proofs`: the server now auto-creates it; needs the service-role key to have storage permission.
-3. Optional SQL, run by hand in Supabase: `docs/database/phase11_defense_revisions.sql`, and `phase12_drop_nav_prefs.sql` (only after the new server is deployed). **Both are gitignored** (`.gitignore` ignores `InventoryProject/docs/database/*`), so they only exist on the owner's laptop.
+3. SQL, run by hand in Supabase: `docs/database/phase13_ingredient_brand.sql` (REQUIRED for the brand change), optionally `docs/database/phase11_defense_revisions.sql`, and `phase12_drop_nav_prefs.sql` (only after the new server is deployed). **Both are gitignored** (`.gitignore` ignores `InventoryProject/docs/database/*`), so they only exist on the owner's laptop.
 4. The test accounts `owner` and `miki` use a weak password and were used against the real database: change them before the demo.
 5. Decide: the old `.playwright-mcp` screenshots (GCash/Maya payment details) are in pushed git history (commit `1228d5c`); removing them needs a history rewrite + force push — only with the owner's explicit OK.
 
@@ -21,7 +22,6 @@ The sections further down ("System Review Handoff (2026-11-24)") are the older r
 Needs an owner decision:
 - Migrate old Senior/PWD ID photos from the public `cms-images` bucket to private `pos-proofs` (write the script, show it first, do not run without a go-ahead).
 - Should Admins keep editing the GCash number/QR? (Currently Owner-only; Admin sees the tab read-only.)
-- Supplier price overwrite: adding an EXISTING material to a supplier catalog still overwrites that material's stored cost (`purchasingService.addSupplierCatalogItemForUser`). Put behind approval too?
 - Name rule for Senior/PWD requires 2 words (blocks single-name customers) — relax?
 
 Small builds:
