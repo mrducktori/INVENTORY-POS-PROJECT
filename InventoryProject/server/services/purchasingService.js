@@ -67,7 +67,12 @@ export const getUnacknowledgedPriceUpdateLogs = async () => {
   const { data: auditRows, error } = await supabase
     .from('audit_logs')
     .select('id, created_at, action, details')
-    .in('action', ['SUPPLIER_CATALOG_PRICES_UPDATED', 'SUPPLIER_PRICE_UPDATES_READ'])
+    .in('action', [
+      'SUPPLIER_CATALOG_PRICES_UPDATED',
+      'SUPPLIER_CATALOG_ITEM_ADDED',
+      'SUPPLIER_CATALOG_ITEM_REMOVED',
+      'SUPPLIER_PRICE_UPDATES_READ'
+    ])
     .gte('created_at', thirtyDaysAgo)
     .order('created_at', { ascending: false });
 
@@ -100,7 +105,13 @@ export const getUnacknowledgedPriceUpdateLogs = async () => {
 
   const unacknowledgedLogs = [];
   for (const row of parsedRows) {
-    if (row.action !== 'SUPPLIER_CATALOG_PRICES_UPDATED') continue;
+    if (
+      row.action !== 'SUPPLIER_CATALOG_PRICES_UPDATED' &&
+      row.action !== 'SUPPLIER_CATALOG_ITEM_ADDED' &&
+      row.action !== 'SUPPLIER_CATALOG_ITEM_REMOVED'
+    ) {
+      continue;
+    }
     const details = row.parsedDetails;
     const suppId = details?.supplier_id ? String(details.supplier_id) : null;
     if (!suppId) continue;
@@ -108,22 +119,36 @@ export const getUnacknowledgedPriceUpdateLogs = async () => {
     const supplierReadAt = lastReadSupplierAt[suppId] || 0;
     if (row.timestampMs <= supplierReadAt) continue;
 
-    const rawChanges = Array.isArray(details.price_changes) ? details.price_changes : [];
-    const remainingChanges = rawChanges.filter((ch) => {
-      if (!ch || !ch.ingredient_id) return false;
-      const itemReadAt = lastReadItemAt[`${suppId}_${String(ch.ingredient_id)}`] || 0;
-      return row.timestampMs > itemReadAt;
-    });
+    const unreadFilter = (list) =>
+      (Array.isArray(list) ? list : []).filter((ch) => {
+        if (!ch || !ch.ingredient_id) return false;
+        const itemReadAt = lastReadItemAt[`${suppId}_${String(ch.ingredient_id)}`] || 0;
+        return row.timestampMs > itemReadAt;
+      });
 
-    if (remainingChanges.length === 0) continue;
+    const priceChanges = row.action === 'SUPPLIER_CATALOG_PRICES_UPDATED' ? unreadFilter(details.price_changes) : [];
+    const addedItems = row.action === 'SUPPLIER_CATALOG_ITEM_ADDED' ? unreadFilter(details.added_items) : [];
+    const removedItems = row.action === 'SUPPLIER_CATALOG_ITEM_REMOVED' ? unreadFilter(details.removed_items) : [];
+
+    if (priceChanges.length === 0 && addedItems.length === 0 && removedItems.length === 0) continue;
+
+    const eventType =
+      row.action === 'SUPPLIER_CATALOG_ITEM_ADDED'
+        ? 'ADDED'
+        : row.action === 'SUPPLIER_CATALOG_ITEM_REMOVED'
+          ? 'REMOVED'
+          : 'PRICE';
 
     unacknowledgedLogs.push({
       id: row.id,
       created_at: row.created_at,
       supplier_id: details.supplier_id,
       supplier_name: details.supplier_name || 'Supplier',
-      items_count: details.items_count || 0,
-      price_changes: remainingChanges
+      items_count: details.items_count || priceChanges.length || addedItems.length || removedItems.length || 0,
+      event_type: eventType,
+      price_changes: priceChanges,
+      added_items: addedItems,
+      removed_items: removedItems
     });
   }
 
@@ -150,8 +175,15 @@ export const getSuppliers = async () => {
 
   try {
     const priceLogs = await getUnacknowledgedPriceUpdateLogs();
+    const offeredIdsBySupplier = new Map(
+      data.map((supp) => [
+        String(supp.id),
+        new Set((supp.supplier_ingredients || []).map((si) => String(si.ingredient_id)))
+      ])
+    );
 
     const updatesBySupplier = {};
+    const seenBySupplier = {};
     for (const log of priceLogs) {
       const suppId = log.supplier_id;
       if (!suppId) continue;
@@ -160,22 +192,58 @@ export const getSuppliers = async () => {
         updatesBySupplier[suppId] = {
           last_updated_at: log.created_at,
           changes_count: 0,
-          items: {}
+          price_count: 0,
+          added_count: 0,
+          removed_count: 0,
+          items: {},
+          removed_items: []
         };
+        seenBySupplier[suppId] = new Set();
       }
 
-      for (const ch of log.price_changes) {
-        if (!updatesBySupplier[suppId].items[ch.ingredient_id]) {
-          updatesBySupplier[suppId].items[ch.ingredient_id] = ch;
-          updatesBySupplier[suppId].changes_count += 1;
-        }
+      const seen = seenBySupplier[suppId];
+      const offeredSet = offeredIdsBySupplier.get(String(suppId)) || new Set();
+
+      for (const ch of log.price_changes || []) {
+        const key = String(ch.ingredient_id);
+        if (seen.has(key) || !offeredSet.has(key)) continue;
+        seen.add(key);
+        updatesBySupplier[suppId].items[key] = { ...ch, change_type: 'PRICE_UPDATED' };
+        updatesBySupplier[suppId].price_count += 1;
+        updatesBySupplier[suppId].changes_count += 1;
+      }
+
+      for (const ch of log.added_items || []) {
+        const key = String(ch.ingredient_id);
+        if (seen.has(key) || !offeredSet.has(key)) continue;
+        seen.add(key);
+        updatesBySupplier[suppId].items[key] = {
+          ...ch,
+          change_type: 'ADDED',
+          updated_at: ch.updated_at || log.created_at
+        };
+        updatesBySupplier[suppId].added_count += 1;
+        updatesBySupplier[suppId].changes_count += 1;
+      }
+
+      for (const ch of log.removed_items || []) {
+        const key = String(ch.ingredient_id);
+        if (seen.has(key) || offeredSet.has(key)) continue;
+        seen.add(key);
+        updatesBySupplier[suppId].removed_items.push({
+          ...ch,
+          change_type: 'REMOVED',
+          updated_at: ch.updated_at || log.created_at
+        });
+        updatesBySupplier[suppId].removed_count += 1;
+        updatesBySupplier[suppId].changes_count += 1;
       }
     }
 
     return data.map(supp => ({
       is_archived: Boolean(supp.is_archived || (supp.description && supp.description.startsWith('[ARCHIVED]'))),
       ...supp,
-      recent_price_updates: updatesBySupplier[supp.id] || null
+      recent_price_updates: updatesBySupplier[supp.id]?.changes_count > 0 ? updatesBySupplier[supp.id] : null
     }));
   } catch (err) {
     console.warn('Failed to attach recent price updates to suppliers:', err);
@@ -1441,5 +1509,283 @@ export const respondToSupplierProposal = async (poId, itemId, decision, splitInt
   }
 
   return { success: true, backorderPO };
+};
+
+export const resolveSupplierIdForUser = async (user) => {
+  let supplierId = user?.supplier_id || null;
+  if (!supplierId && user?.id) {
+    const { data: userData } = await supabase
+      .from('users')
+      .select('supplier_id')
+      .eq('id', user.id)
+      .single();
+    supplierId = userData?.supplier_id || null;
+  }
+  if (!supplierId) {
+    const err = new Error('Your account is not linked to a supplier.');
+    err.status = 403;
+    throw err;
+  }
+  return supplierId;
+};
+
+export const getSupplierOwnCatalogForUser = async (user) => {
+  const supplierId = await resolveSupplierIdForUser(user);
+  const [{ data, error }, { data: allIngs, error: ingErr }] = await Promise.all([
+    supabase
+      .from('suppliers')
+      .select(`
+        id,
+        name,
+        contact_person,
+        contact_number,
+        email,
+        address,
+        supplier_ingredients (
+          ingredient_id,
+          default_purchase_unit,
+          default_conversion_factor,
+          default_price,
+          ingredients ( id, name, unit, category )
+        )
+      `)
+      .eq('id', supplierId)
+      .single(),
+    supabase
+      .from('ingredients')
+      .select('id, name, unit, category, purchase_unit, conversion_factor')
+      .eq('is_archived', false)
+      .order('name')
+  ]);
+
+  if (error) throw error;
+  if (ingErr) throw ingErr;
+
+  const offeredIds = new Set((data?.supplier_ingredients || []).map((si) => String(si.ingredient_id)));
+  const available_ingredients = (allIngs || []).filter((ing) => !offeredIds.has(String(ing.id)));
+  return { ...data, available_ingredients };
+};
+
+export const addSupplierCatalogItemForUser = async (user, body = {}) => {
+  const supplierId = await resolveSupplierIdForUser(user);
+  const { ingredient_id, default_price, default_purchase_unit, default_conversion_factor, new_ingredient } = body || {};
+
+  const price = validateNumberBound(default_price ?? 0, {
+    label: 'Catalog item price',
+    min: LIMITS.PURCHASE_COST_MIN,
+    max: LIMITS.PURCHASE_COST_MAX
+  });
+
+  const { data: supplierInfo, error: supErr } = await supabase
+    .from('suppliers')
+    .select('id, name')
+    .eq('id', supplierId)
+    .single();
+  if (supErr || !supplierInfo) {
+    const err = new Error('Supplier profile not found.');
+    err.status = 404;
+    throw err;
+  }
+
+  let targetIngredient = null;
+  let isNewMaterial = false;
+
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (ingredient_id) {
+    if (!UUID_RE.test(String(ingredient_id))) {
+      const err = new Error('Invalid ingredient_id format.');
+      err.status = 400;
+      throw err;
+    }
+    const { data: ing, error: ingErr } = await supabase
+      .from('ingredients')
+      .select('id, name, unit, category, purchase_unit, conversion_factor, is_archived')
+      .eq('id', ingredient_id)
+      .single();
+    if (ingErr || !ing || ing.is_archived) {
+      const err = new Error('Selected raw material was not found or is archived.');
+      err.status = 404;
+      throw err;
+    }
+    targetIngredient = ing;
+  } else if (new_ingredient && typeof new_ingredient === 'object') {
+    const cleanName = validateTextLength(new_ingredient.name, {
+      label: 'Item name',
+      min: 2,
+      max: 100,
+      required: true
+    }).replace(/\s+/g, ' ');
+    const cleanCategory = String(new_ingredient.category || 'GENERAL').trim().toUpperCase().slice(0, 60) || 'GENERAL';
+    const cleanBaseUnit = validateTextLength(new_ingredient.unit || 'G', {
+      label: 'Base unit',
+      min: 1,
+      max: 20,
+      required: true
+    }).toUpperCase();
+    const rawConv = new_ingredient.conversion_factor ?? default_conversion_factor ?? 1;
+    const convFactor = validateNumberBound(rawConv, {
+      label: 'Conversion factor',
+      min: LIMITS.CONVERSION_FACTOR_MIN,
+      max: LIMITS.CONVERSION_FACTOR_MAX,
+      allowZero: false
+    });
+    const rawUnit = validateTextLength(default_purchase_unit || new_ingredient.purchase_unit || 'Pack', {
+      label: 'Purchase unit',
+      min: 1,
+      max: 40,
+      required: true
+    });
+
+    const { data: allActive } = await supabase
+      .from('ingredients')
+      .select('id, name')
+      .eq('is_archived', false);
+    const matchedExisting = (allActive || []).find(
+      (x) => String(x.name || '').trim().replace(/\s+/g, ' ').toLowerCase() === cleanName.toLowerCase()
+    );
+
+    if (matchedExisting) {
+      const err = new Error(`"${matchedExisting.name}" already exists in the store catalog. Select it under Store Catalog instead.`);
+      err.status = 409;
+      throw err;
+    }
+
+    const unitCost = price > 0 ? Math.round((price / convFactor) * 10000) / 10000 : 0;
+    const { data: createdIng, error: createIngErr } = await supabase
+      .from('ingredients')
+      .insert([{
+        name: cleanName,
+        category: cleanCategory,
+        unit: cleanBaseUnit,
+        stock_quantity: 0,
+        low_stock_alert: 0,
+        purchase_unit: rawUnit,
+        conversion_factor: convFactor,
+        cost_per_purchase_unit: price,
+        unit_cost: unitCost,
+        is_archived: false
+      }])
+      .select('id, name, unit, category, purchase_unit, conversion_factor')
+      .single();
+    if (createIngErr) {
+      if (createIngErr.code === '23505') {
+        const dup = new Error(`"${cleanName}" already exists in the store catalog.`);
+        dup.status = 409;
+        throw dup;
+      }
+      throw createIngErr;
+    }
+    targetIngredient = createdIng;
+    isNewMaterial = true;
+  } else {
+    const err = new Error('Select an existing raw material or provide new_ingredient details.');
+    err.status = 400;
+    throw err;
+  }
+
+  const { data: existingRow } = await supabase
+    .from('supplier_ingredients')
+    .select('ingredient_id')
+    .match({ supplier_id: supplierId, ingredient_id: targetIngredient.id })
+    .maybeSingle();
+
+  if (existingRow) {
+    const err = new Error(`"${targetIngredient.name}" is already in your catalog.`);
+    err.status = 409;
+    throw err;
+  }
+
+  const cleanPurchaseUnit = validateTextLength(
+    default_purchase_unit || targetIngredient.purchase_unit || targetIngredient.unit || 'Unit',
+    { label: 'Purchase unit', min: 1, max: 40, required: true }
+  );
+  const convFactor = Number(targetIngredient.conversion_factor) > 0
+    ? Number(targetIngredient.conversion_factor)
+    : (Number(default_conversion_factor) > 0 ? Number(default_conversion_factor) : 1);
+
+  const { data: inserted, error: insertErr } = await supabase
+    .from('supplier_ingredients')
+    .insert([{
+      supplier_id: supplierId,
+      ingredient_id: targetIngredient.id,
+      default_purchase_unit: cleanPurchaseUnit,
+      default_conversion_factor: convFactor,
+      default_price: price
+    }])
+    .select(`
+      ingredient_id,
+      default_purchase_unit,
+      default_conversion_factor,
+      default_price,
+      ingredients ( id, name, unit, category )
+    `)
+    .single();
+  if (insertErr) throw insertErr;
+
+  if (price > 0 && !isNewMaterial) {
+    const unitCost = Math.round((price / convFactor) * 10000) / 10000;
+    await supabase
+      .from('ingredients')
+      .update({ cost_per_purchase_unit: price, unit_cost: unitCost })
+      .eq('id', targetIngredient.id);
+  }
+
+  const nowIso = new Date().toISOString();
+  return {
+    item: inserted,
+    supplier_id: supplierId,
+    supplier_name: supplierInfo.name || 'Supplier',
+    is_new_material: isNewMaterial,
+    added_item: {
+      ingredient_id: targetIngredient.id,
+      ingredient_name: targetIngredient.name,
+      new_price: price,
+      new_unit: cleanPurchaseUnit,
+      is_new_material: isNewMaterial,
+      updated_at: nowIso
+    }
+  };
+};
+
+export const removeSupplierCatalogItemForUser = async (user, ingredientId) => {
+  const supplierId = await resolveSupplierIdForUser(user);
+  if (!ingredientId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(ingredientId))) {
+    const err = new Error('Valid ingredientId is required.');
+    err.status = 400;
+    throw err;
+  }
+
+  const [{ data: existing, error: exErr }, { data: supplierInfo }] = await Promise.all([
+    supabase
+      .from('supplier_ingredients')
+      .select('ingredient_id, default_price, default_purchase_unit, ingredients ( id, name )')
+      .match({ supplier_id: supplierId, ingredient_id: ingredientId })
+      .maybeSingle(),
+    supabase.from('suppliers').select('name').eq('id', supplierId).single()
+  ]);
+  if (exErr) throw exErr;
+  if (!existing) {
+    const err = new Error('Item not found in your catalog.');
+    err.status = 404;
+    throw err;
+  }
+
+  const { error: delErr } = await supabase
+    .from('supplier_ingredients')
+    .delete()
+    .match({ supplier_id: supplierId, ingredient_id: ingredientId });
+  if (delErr) throw delErr;
+
+  return {
+    supplier_id: supplierId,
+    supplier_name: supplierInfo?.name || 'Supplier',
+    removed_item: {
+      ingredient_id: ingredientId,
+      ingredient_name: existing.ingredients?.name || 'Raw Material',
+      old_price: parseFloat(existing.default_price) || 0,
+      old_unit: existing.default_purchase_unit || 'Unit',
+      updated_at: new Date().toISOString()
+    }
+  };
 };
 

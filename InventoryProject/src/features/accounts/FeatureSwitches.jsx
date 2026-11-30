@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { getFeatureSwitches, saveFeatureSwitches } from '../../api/featuresApi';
 import { PERMISSION_GROUPS } from '../../utils/permissions';
 
-const HIDE_ROLES = ['Owner', 'Admin', 'Staff', 'Custom'];
+const HIDE_ROLES = ['Admin', 'Staff', 'Custom'];
 const EMPTY_HIDDEN = { Admin: [], Staff: [], Custom: [] };
 const subLabel = (key) => key.split('.')[1].replace(/([a-z])([A-Z])/g, '$1 $2');
 const sameSet = (a, b) => a.length === b.length && a.every((k) => b.includes(k));

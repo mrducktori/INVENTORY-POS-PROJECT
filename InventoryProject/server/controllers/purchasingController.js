@@ -412,45 +412,42 @@ export const respondToSupplierProposal = async (req, res) => {
 
 export const getSupplierOwnCatalog = async (req, res) => {
   try {
-    const { supabase } = await import("../config/supabaseClient.js");
-    let supplierId = req.user.supplier_id;
-    if (!supplierId) {
-      const { data: userData } = await supabase
-        .from('users')
-        .select('supplier_id')
-        .eq('id', req.user.id)
-        .single();
-      supplierId = userData?.supplier_id;
-    }
-
-    if (!supplierId) {
-      return res.status(403).json({ error: 'Your account is not linked to a supplier.' });
-    }
-
-    const { data, error } = await supabase
-      .from('suppliers')
-      .select(`
-        id,
-        name,
-        contact_person,
-        contact_number,
-        email,
-        address,
-        supplier_ingredients (
-          ingredient_id,
-          default_purchase_unit,
-          default_conversion_factor,
-          default_price,
-          ingredients ( id, name, unit, category )
-        )
-      `)
-      .eq('id', supplierId)
-      .single();
-
-    if (error) throw error;
+    const data = await purchasingService.getSupplierOwnCatalogForUser(req.user);
     res.json(data);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(err.status || 500).json({ error: err.message });
+  }
+};
+
+export const addSupplierCatalogItem = async (req, res) => {
+  try {
+    const result = await purchasingService.addSupplierCatalogItemForUser(req.user, req.body || {});
+    await logAudit('SUPPLIER_CATALOG_ITEM_ADDED', req.user.id, {
+      supplier_id: result.supplier_id,
+      supplier_name: result.supplier_name,
+      items_count: 1,
+      added_items: [result.added_item]
+    });
+    if (result.is_new_material) invalidateAnalyticsCache();
+    res.status(201).json(result);
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+};
+
+export const removeSupplierCatalogItem = async (req, res) => {
+  try {
+    const { ingredientId } = req.params;
+    const result = await purchasingService.removeSupplierCatalogItemForUser(req.user, ingredientId);
+    await logAudit('SUPPLIER_CATALOG_ITEM_REMOVED', req.user.id, {
+      supplier_id: result.supplier_id,
+      supplier_name: result.supplier_name,
+      items_count: 1,
+      removed_items: [result.removed_item]
+    });
+    res.json({ success: true, ...result });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
   }
 };
 

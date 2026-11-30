@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Supplier Catalog Management, Manual Per-Cup Recipes & Demo Data - 2026-11-30]
+- **Supplier Self-Service Catalog Add/Remove & Shop Change Indicators (`purchasingService.js`, `purchasingController.js`, `purchasing.js`, `purchasingApi.js`, `SupplierCatalogSection.jsx`, `ManageSuppliers.jsx`, `SupplierCatalogModal.jsx`, `useNotifications.js`, `auditFormatter.js`)**:
+  - Added `POST /api/purchasing/my-catalog/items` and `DELETE /api/purchasing/my-catalog/items/:ingredientId` so suppliers can add items they sell (from unassigned store materials or introducing new products) and remove discontinued items directly in the Supplier Portal.
+  - Logged `SUPPLIER_CATALOG_ITEM_ADDED` and `SUPPLIER_CATALOG_ITEM_REMOVED` audit events and extended `getUnacknowledgedPriceUpdateLogs()`, `ManageSuppliers`, `SupplierCatalogModal`, and `useNotifications` so the shop sees live `+Added`, `-Removed`, and `Prices` indicators with per-item/full `Mark read` acknowledgment.
+- **Explicit Per-Cup Recipe Quantities (No Auto Multiplier Scaling) (`recipesService.js`, `posStockUtils.js`, `ModifyProductModal.jsx`, `ProductOptionsEditor.jsx`)**:
+  - Removed automatic `recipe_multiplier` scaling from cup-size deduction lookups and replaced the `Auto` badges / `Reset to auto` / `Recipe Multiplier` controls with explicit Base and per-cup quantities.
+- **Feature Switches Fix & Additive Demo Seed (`FeatureSwitches.jsx`, `docs/database/seed_defense_demo_flows.sql`)**:
+  - Removed invalid `Owner` role option from `HIDE_ROLES` in `FeatureSwitches.jsx` (matching server rule prohibiting hiding features from Owners).
+  - Created `seed_defense_demo_flows.sql` (special dates, 3 tracked standalone products, and `daily_product_sales` refresh) and seeded live demo sales, special dates, and mid-flow POs (`Accepted` / `To Be Delivered`) into Supabase.
+
 ## [Owner Payment Method Controls, Sub-Feature Switches, Hardening & Review Fixes - 2026-11-30]
 - **Owner-Configurable Payment Methods (`server/services/posOperationsService.js`, `PosSettingsModal.jsx`, `PaymentModal.jsx`, `paymentMethodDefaults.js`, `PosShiftReadingSection.jsx`, `useSalesReceiptJournal.js`, `receiptPrint.js`)**:
   - Replaced hardcoded checkout channels with Owner-managed `payment_methods` (`CASH` locked on; `GCASH` on by default; `MAYA`, `QRPH`, `CARD` off by default), per-method reference validation rules, `allow_split`, and `max_split_legs` cap; removed legacy `/payment-intent` and fixed shift drawer math for unknown methods.

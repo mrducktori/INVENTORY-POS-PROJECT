@@ -84,7 +84,6 @@ const ModifyProductModal = ({
     : effSizes.filter((s, i) => !editHiddenSizes.includes(s.name) && !isBaseSize(effSizes, i));
   const activeSize = tabSizes.find((s) => s.name === sizeTab) || null;
   const matName = (id) => allIngredients.find((i) => i.id === id)?.name;
-  const activeMult = Number(activeSize?.recipe_multiplier) > 0 ? Number(activeSize.recipe_multiplier) : 1;
   const round3 = (n) => Number(Number(n).toFixed(3));
   const overrideKey = (r) =>
     activeSize && r.size_quantities && typeof r.size_quantities === 'object'
@@ -95,8 +94,8 @@ const ModifyProductModal = ({
     const v = k === undefined ? null : r.size_quantities[k];
     return v === null || v === '' || v === undefined ? null : v;
   };
-  const autoOf = (r) => round3(Number(r.quantity_used) * activeMult);
-  // Saves this ingredient's override map with the selected size set to `val`
+  const baseQtyOf = (r) => round3(Number(r.quantity_used) || 0);
+  // Saves this ingredient's per-size map with the selected size set to `val`
   // (removed when val is null).
   const saveSizeValue = (r, val) => {
     const map = { ...(r.size_quantities && typeof r.size_quantities === 'object' ? r.size_quantities : {}) };
@@ -115,7 +114,7 @@ const ModifyProductModal = ({
     setConfirmCopy(false);
     if (!activeSize) return;
     for (const r of recipe) {
-      if (overrideOf(r) === null) await saveSizeValue(r, autoOf(r));
+      if (overrideOf(r) === null) await saveSizeValue(r, baseQtyOf(r));
     }
   };
 
@@ -133,7 +132,7 @@ const ModifyProductModal = ({
     <ConfirmModal
       isOpen={confirmCopy}
       title="Copy Base amounts?"
-      message={`Write the current ${activeSize?.name} amounts (Base x ${activeMult}) as fixed overrides for all ingredients without one? Later Base changes will no longer scale them.`}
+      message={`Write the Base amounts as explicit values for ${activeSize?.name} on all ingredients without a custom amount yet?`}
       confirmText="Copy"
       cancelText="Cancel"
       onConfirm={copyBaseToSize}
@@ -316,7 +315,7 @@ const ModifyProductModal = ({
                 {activeSize ? (
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-gray-600">
                     <span>
-                      <strong className="text-gray-900">Editing: {activeSize.name}</strong> (auto x{activeMult} unless overridden). Edit an amount to set a fixed value for this size only.
+                      <strong className="text-gray-900">Editing: {activeSize.name}</strong>. Set explicit amounts per cup size (uses Base amount if not customized).
                       {matName(activeSize.ingredient_id) && <> Cup: <strong className="text-gray-900">{matName(activeSize.ingredient_id)}</strong>.</>}
                     </span>
                     <button
@@ -329,7 +328,7 @@ const ModifyProductModal = ({
                   </div>
                 ) : (
                   <p className="m-0 text-xs text-gray-600">
-                    <strong className="text-gray-900">Editing: Base</strong> amounts. Other sizes scale from these automatically unless you set their own amount.
+                    <strong className="text-gray-900">Editing: Base</strong> amounts. Switch to a cup size tab above to set exact amounts per cup.
                   </p>
                 )}
               </div>
@@ -412,8 +411,8 @@ const ModifyProductModal = ({
                               <div className="flex flex-col gap-1">
                                 <div className="flex items-center gap-2">
                                   {activeSize && overrideOf(r) === null ? (
-                                    <span className="px-3 py-1 text-sm font-semibold bg-gray-50 text-gray-500 border border-gray-200 rounded-lg">
-                                      {autoOf(r)} {unitToUse} <span className="text-[10px] font-bold uppercase ml-1 px-1.5 py-0.5 bg-gray-200 text-gray-600 rounded">Auto</span>
+                                    <span className="px-3 py-1 text-sm font-semibold bg-gray-50 text-gray-600 border border-gray-200 rounded-lg">
+                                      {baseQtyOf(r)} {unitToUse} <span className="text-[10px] font-bold uppercase ml-1 px-1.5 py-0.5 bg-gray-200 text-gray-600 rounded">Base</span>
                                     </span>
                                   ) : (
                                     <span className="px-3 py-1 text-sm font-bold bg-amber-50 text-amber-900 border border-amber-200/60 rounded-lg">
@@ -424,7 +423,7 @@ const ModifyProductModal = ({
                                     type="button"
                                     onClick={() => {
                                       setEditingRecipeId(r.id);
-                                      setEditRecipeQty(String(activeSize ? (overrideOf(r) ?? autoOf(r)) : r.quantity_used));
+                                      setEditRecipeQty(String(activeSize ? (overrideOf(r) ?? baseQtyOf(r)) : r.quantity_used));
                                       setEditRecipeUnit(unitToUse || '');
                                     }}
                                     className="p-1 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded transition-colors cursor-pointer"
@@ -435,7 +434,7 @@ const ModifyProductModal = ({
                                     </svg>
                                   </button>
                                   {activeSize && (() => {
-                                    const diff = round3((overrideOf(r) === null ? autoOf(r) : round3(overrideOf(r))) - Number(r.quantity_used));
+                                    const diff = round3((overrideOf(r) === null ? baseQtyOf(r) : round3(overrideOf(r))) - Number(r.quantity_used));
                                     return (
                                       <span className={`text-[11px] font-semibold ${diff === 0 ? 'text-gray-400' : 'text-emerald-700'}`}>
                                         {diff === 0 ? '(same as base)' : `(${diff > 0 ? '+' : ''}${diff} ${unitToUse} vs base)`}
@@ -446,10 +445,10 @@ const ModifyProductModal = ({
                                     <button
                                       type="button"
                                       onClick={() => saveSizeValue(r, null)}
-                                      className="text-[11px] font-bold text-blue-600 hover:text-blue-800 underline cursor-pointer bg-transparent border-none p-0"
-                                      title="Remove the fixed amount and scale from Base again"
+                                      className="text-[11px] font-bold text-gray-600 hover:text-gray-900 underline cursor-pointer bg-transparent border-none p-0"
+                                      title="Clear custom size amount and use the Base amount"
                                     >
-                                      Reset to auto
+                                      Use Base
                                     </button>
                                   )}
                                 </div>
@@ -572,7 +571,7 @@ const ModifyProductModal = ({
                     <summary className="text-[11px] font-bold text-gray-600 uppercase tracking-wider mb-1.5 cursor-pointer">
                       Different amounts per size (optional)
                     </summary>
-                    <p className="m-0 mb-2 text-xs text-gray-500">Leave blank to scale automatically from the base quantity.</p>
+                    <p className="m-0 mb-2 text-xs text-gray-500">Enter exact amounts per cup size, or leave blank to use the Base quantity.</p>
                     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
                       {tabSizes.map((sz) => (
                         <div key={sz.name} className="flex flex-col gap-1">
@@ -582,7 +581,7 @@ const ModifyProductModal = ({
                             step="any"
                             min="0.001"
                             max="100000"
-                            placeholder="Auto"
+                            placeholder={newRecipeItem.quantity || 'Same as base'}
                             value={newRecipeItem.size_quantities?.[sz.name] ?? ''}
                             onChange={(e) =>
                               setNewRecipeItem({

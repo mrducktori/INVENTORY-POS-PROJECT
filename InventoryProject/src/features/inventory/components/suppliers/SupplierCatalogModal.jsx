@@ -92,7 +92,7 @@ const SupplierCatalogModal = ({ supplier, onClose, onAcknowledgePriceUpdates }) 
                 <h3 className="m-0 text-lg font-black text-white tracking-tight">{supplier.name}</h3>
                 {recentUpdates?.changes_count > 0 && (
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-500/40">
-                    Price Changes ({recentUpdates.changes_count})
+                    Catalog Updates ({recentUpdates.changes_count})
                   </span>
                 )}
               </div>
@@ -139,65 +139,106 @@ const SupplierCatalogModal = ({ supplier, onClose, onAcknowledgePriceUpdates }) 
             <svg className="w-3.5 h-3.5 text-zinc-500" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z" />
             </svg>
-            <span>Prices Managed by Supplier</span>
+            <span>Catalog &amp; Prices Managed by Supplier</span>
           </div>
         </div>
 
         {recentUpdates?.changes_count > 0 && (
-          <div className="mx-6 mt-4 p-3.5 bg-amber-50/90 border border-amber-200 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs text-amber-900 fade-in">
-            <div className="flex items-start gap-2.5">
-              <svg className="w-4 h-4 text-amber-600 mt-0.5 shrink-0" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
-              </svg>
-              <div>
-                <span className="font-bold">Supplier Price Adjustment Notice: </span>
-                {supplier.name} updated pricing for {recentUpdates.changes_count} raw material(s) on their portal.
-                {sortUpdatedFirst && effectiveFilterMode === 'ALL' && (
-                  <span className="text-amber-800 block sm:inline sm:ml-1">
-                    Updated materials are pinned to the top of the list below.
-                  </span>
+          <div className="mx-6 mt-4 space-y-2.5">
+            <div className="p-3.5 bg-amber-50/90 border border-amber-200 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs text-amber-900 fade-in">
+              <div className="flex items-start gap-2.5">
+                <svg className="w-4 h-4 text-amber-600 mt-0.5 shrink-0" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
+                </svg>
+                <div>
+                  <span className="font-bold">Supplier Catalog Update Notice: </span>
+                  {supplier.name} recorded {recentUpdates.changes_count} change(s) on their portal
+                  {(() => {
+                    const summaryParts = [];
+                    if (recentUpdates.price_count > 0) summaryParts.push(`${recentUpdates.price_count} price update(s)`);
+                    if (recentUpdates.added_count > 0) summaryParts.push(`${recentUpdates.added_count} new item(s) added`);
+                    if (recentUpdates.removed_count > 0) summaryParts.push(`${recentUpdates.removed_count} item(s) removed`);
+                    return summaryParts.length > 0 ? ` (${summaryParts.join(', ')})` : '';
+                  })()}.
+                  {sortUpdatedFirst && effectiveFilterMode === 'ALL' && updatedCount > 0 && (
+                    <span className="text-amber-800 block sm:inline sm:ml-1">
+                      Updated &amp; new items are pinned to the top below.
+                    </span>
+                  )}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {updatedCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setFilterMode(effectiveFilterMode === 'UPDATED' ? 'ALL' : 'UPDATED')}
+                    className="px-2.5 py-1 rounded-md text-[11px] font-bold bg-amber-600 hover:bg-amber-700 text-white transition-colors cursor-pointer inline-flex items-center gap-1.5 shadow-2xs"
+                  >
+                    {effectiveFilterMode === 'UPDATED' ? (
+                      <>
+                        <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+                        </svg>
+                        Show All Materials
+                      </>
+                    ) : (
+                      <>
+                        <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z" />
+                        </svg>
+                        Filter Changes ({updatedCount})
+                      </>
+                    )}
+                  </button>
+                )}
+                {onAcknowledgePriceUpdates && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onAcknowledgePriceUpdates(null);
+                      setFilterMode('ALL');
+                    }}
+                    className="px-2.5 py-1 rounded-md text-[11px] font-bold bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 transition-colors cursor-pointer inline-flex items-center gap-1.5 shadow-2xs"
+                    title="Mark all catalog updates for this supplier as read"
+                  >
+                    <svg className="w-3 h-3 text-amber-700" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" />
+                    </svg>
+                    Mark All as Read
+                  </button>
                 )}
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setFilterMode(effectiveFilterMode === 'UPDATED' ? 'ALL' : 'UPDATED')}
-                className="px-2.5 py-1 rounded-md text-[11px] font-bold bg-amber-600 hover:bg-amber-700 text-white transition-colors cursor-pointer inline-flex items-center gap-1.5 shadow-2xs"
-              >
-                {effectiveFilterMode === 'UPDATED' ? (
-                  <>
-                    <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
-                    </svg>
-                    Show All Materials
-                  </>
-                ) : (
-                  <>
-                    <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z" />
-                    </svg>
-                    Filter Updated Only ({recentUpdates.changes_count})
-                  </>
-                )}
-              </button>
-              {onAcknowledgePriceUpdates && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onAcknowledgePriceUpdates(null);
-                    setFilterMode('ALL');
-                  }}
-                  className="px-2.5 py-1 rounded-md text-[11px] font-bold bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 transition-colors cursor-pointer inline-flex items-center gap-1.5 shadow-2xs"
-                  title="Mark all price updates for this supplier as read"
-                >
-                  <svg className="w-3 h-3 text-amber-700" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" />
-                  </svg>
-                  Mark All as Read
-                </button>
-              )}
-            </div>
+
+            {Array.isArray(recentUpdates.removed_items) && recentUpdates.removed_items.length > 0 && (
+              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-900 space-y-1.5">
+                <div className="font-bold uppercase tracking-wider text-[11px] text-rose-800">
+                  Removed from Supplier Catalog ({recentUpdates.removed_items.length})
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {recentUpdates.removed_items.map((rem) => (
+                    <span
+                      key={rem.ingredient_id}
+                      className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-white border border-rose-200 font-semibold text-rose-900"
+                    >
+                      <span>{rem.ingredient_name}</span>
+                      <span className="text-[11px] font-mono text-rose-600">
+                        (was ₱{Number(rem.old_price || 0).toFixed(2)} / {rem.old_unit || 'Unit'})
+                      </span>
+                      {onAcknowledgePriceUpdates && (
+                        <button
+                          type="button"
+                          onClick={() => onAcknowledgePriceUpdates(rem.ingredient_id)}
+                          className="text-[10px] font-bold underline text-rose-700 hover:text-rose-950 bg-transparent border-none p-0 cursor-pointer"
+                        >
+                          Mark read
+                        </button>
+                      )}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -308,20 +349,27 @@ const SupplierCatalogModal = ({ supplier, onClose, onAcknowledgePriceUpdates }) 
                     <tr
                       key={item.id}
                       className={`transition-colors ${
-                        change
-                          ? 'bg-amber-50/70 hover:bg-amber-100/60 border-l-4 border-l-amber-500'
-                          : 'hover:bg-zinc-50/60'
+                        change?.change_type === 'ADDED'
+                          ? 'bg-emerald-50/70 hover:bg-emerald-100/60 border-l-4 border-l-emerald-500'
+                          : change
+                            ? 'bg-amber-50/70 hover:bg-amber-100/60 border-l-4 border-l-amber-500'
+                            : 'hover:bg-zinc-50/60'
                       }`}
                     >
                       <td className="px-5 py-3.5">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="font-bold text-zinc-900">{item.name}</span>
-                          {change && (
+                          {change?.change_type === 'ADDED' ? (
+                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider bg-emerald-100 text-emerald-900 border border-emerald-300 shadow-2xs">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                              New Item Added
+                            </span>
+                          ) : change ? (
                             <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider bg-amber-100 text-amber-900 border border-amber-300 shadow-2xs">
                               <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse shrink-0" />
                               Price Updated
                             </span>
-                          )}
+                          ) : null}
                         </div>
                         <div className="text-xs text-zinc-500">Base: {item.baseUnit}</div>
                       </td>
@@ -337,16 +385,21 @@ const SupplierCatalogModal = ({ supplier, onClose, onAcknowledgePriceUpdates }) 
                         <div>₱{item.price.toFixed(2)}</div>
                         {change && (
                           <div className="text-[10px] font-sans font-semibold mt-0.5 flex items-center justify-end gap-1.5 flex-wrap">
-                            {change.difference === 0 ? null : change.difference > 0 ? (
+                            {change.change_type === 'ADDED' && (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                Added ({change.new_unit || item.purchaseUnit})
+                              </span>
+                            )}
+                            {change.change_type !== 'ADDED' && (change.difference === 0 ? null : change.difference > 0 ? (
                               <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">
-                                <svg className="w-2.5 h-2.5 text-amber-700 inline shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M5 15l7-7 7 7" /></svg> +₱{change.difference.toFixed(2)} (Was ₱{change.old_price.toFixed(2)})
+                                <svg className="w-2.5 h-2.5 text-amber-700 inline shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M5 15l7-7 7 7" /></svg> +₱{change.difference.toFixed(2)} (Was ₱{Number(change.old_price || 0).toFixed(2)})
                               </span>
                             ) : (
                               <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200">
-                                <svg className="w-2.5 h-2.5 text-emerald-700 inline shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" /></svg> -₱{Math.abs(change.difference).toFixed(2)} (Was ₱{change.old_price.toFixed(2)})
+                                <svg className="w-2.5 h-2.5 text-emerald-700 inline shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" /></svg> -₱{Math.abs(change.difference).toFixed(2)} (Was ₱{Number(change.old_price || 0).toFixed(2)})
                               </span>
-                            )}
-                            {change.new_unit && (
+                            ))}
+                            {change.change_type !== 'ADDED' && change.new_unit && (
                               <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 border border-sky-200" title="The supplier changed the pack. Check that the pack size above is still correct.">
                                 Unit: {change.old_unit} → {change.new_unit}
                               </span>
@@ -359,7 +412,7 @@ const SupplierCatalogModal = ({ supplier, onClose, onAcknowledgePriceUpdates }) 
                                   onAcknowledgePriceUpdates(item.id);
                                 }}
                                 className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-white hover:bg-zinc-100 text-zinc-700 hover:text-zinc-950 border border-zinc-300 transition-colors cursor-pointer font-bold"
-                                title={`Mark ${item.name} price update as read`}
+                                title={`Mark ${item.name} update as read`}
                               >
                                 <svg className="w-2.5 h-2.5 shrink-0" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24">
                                   <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" />

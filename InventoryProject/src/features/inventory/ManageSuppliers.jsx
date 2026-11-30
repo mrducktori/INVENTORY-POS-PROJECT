@@ -155,11 +155,26 @@ const ManageSuppliers = () => {
     }
     const nextItems = { ...(supplier.recent_price_updates.items || {}) };
     delete nextItems[ingredientId];
-    const remainingCount = Object.keys(nextItems).length;
+    const nextRemoved = (supplier.recent_price_updates.removed_items || []).filter(
+      (r) => String(r.ingredient_id) !== String(ingredientId)
+    );
+    const values = Object.values(nextItems);
+    const addedCount = values.filter((x) => x?.change_type === 'ADDED').length;
+    const priceCount = values.length - addedCount;
+    const removedCount = nextRemoved.length;
+    const remainingCount = priceCount + addedCount + removedCount;
     return {
       ...supplier,
       recent_price_updates: remainingCount > 0
-        ? { ...supplier.recent_price_updates, changes_count: remainingCount, items: nextItems }
+        ? {
+            ...supplier.recent_price_updates,
+            changes_count: remainingCount,
+            price_count: priceCount,
+            added_count: addedCount,
+            removed_count: removedCount,
+            items: nextItems,
+            removed_items: nextRemoved
+          }
         : null
     };
   };
@@ -321,36 +336,47 @@ const ManageSuppliers = () => {
                           <td className="px-6 py-4 sticky left-0 z-10 bg-white group-hover:bg-zinc-50 transition-colors shadow-[1px_0_0_0_#f4f4f5]">
                             <div className="flex items-center gap-2">
                               <span className="font-bold text-zinc-900 text-base">{supp.name}</span>
-                              {supp.recent_price_updates?.changes_count > 0 && (
-                                <span className="inline-flex items-center rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-300 overflow-hidden">
-                                  <button
-                                    type="button"
-                                    onClick={() => setViewingCatalogSupplier(supp)}
-                                    className="inline-flex items-center gap-1 pl-2 pr-1.5 py-0.5 hover:bg-amber-100/80 transition-colors cursor-pointer"
-                                    title={`View ${supp.recent_price_updates.changes_count} price update(s) from ${supp.name}`}
-                                  >
-                                    <svg className="w-3 h-3 text-amber-600 shrink-0" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                                      <path strokeLinecap="round" strokeLinejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z" />
-                                    </svg>
-                                    <span>Prices Updated ({supp.recent_price_updates.changes_count})</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleAcknowledgePriceUpdates(supp.id);
-                                    }}
-                                    className="inline-flex items-center gap-0.5 pl-1.5 pr-2 py-0.5 border-l border-amber-300/80 text-amber-700 hover:bg-amber-200/70 hover:text-amber-950 transition-colors cursor-pointer"
-                                    title="Mark all price updates for this supplier as read"
-                                    aria-label={`Mark price updates for ${supp.name} as read`}
-                                  >
-                                    <svg className="w-3 h-3 shrink-0" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24">
-                                      <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" />
-                                    </svg>
-                                    <span>Mark read</span>
-                                  </button>
-                                </span>
-                              )}
+                              {supp.recent_price_updates?.changes_count > 0 && (() => {
+                                const upd = supp.recent_price_updates;
+                                const priceN = upd.price_count ?? Object.values(upd.items || {}).filter((x) => x?.change_type !== 'ADDED').length;
+                                const addedN = upd.added_count ?? 0;
+                                const removedN = upd.removed_count ?? (upd.removed_items?.length || 0);
+                                const parts = [];
+                                if (priceN > 0) parts.push(`Prices (${priceN})`);
+                                if (addedN > 0) parts.push(`+${addedN} Added`);
+                                if (removedN > 0) parts.push(`-${removedN} Removed`);
+                                const labelText = parts.join(' • ') || `Updates (${upd.changes_count})`;
+                                return (
+                                  <span className="inline-flex items-center rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-300 overflow-hidden">
+                                    <button
+                                      type="button"
+                                      onClick={() => setViewingCatalogSupplier(supp)}
+                                      className="inline-flex items-center gap-1 pl-2 pr-1.5 py-0.5 hover:bg-amber-100/80 transition-colors cursor-pointer"
+                                      title={`View ${upd.changes_count} catalog change(s) from ${supp.name}`}
+                                    >
+                                      <svg className="w-3 h-3 text-amber-600 shrink-0" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                                        <path strokeLinecap="round" strokeLinejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z" />
+                                      </svg>
+                                      <span>{labelText}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleAcknowledgePriceUpdates(supp.id);
+                                      }}
+                                      className="inline-flex items-center gap-0.5 pl-1.5 pr-2 py-0.5 border-l border-amber-300/80 text-amber-700 hover:bg-amber-200/70 hover:text-amber-950 transition-colors cursor-pointer"
+                                      title="Mark all catalog updates for this supplier as read"
+                                      aria-label={`Mark catalog updates for ${supp.name} as read`}
+                                    >
+                                      <svg className="w-3 h-3 shrink-0" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24">
+                                        <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" />
+                                      </svg>
+                                      <span>Mark read</span>
+                                    </button>
+                                  </span>
+                                );
+                              })()}
                             </div>
                             {supp.email && (
                               <div className="text-xs text-zinc-500 font-medium">{supp.email}</div>

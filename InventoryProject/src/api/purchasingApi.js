@@ -138,6 +138,19 @@ export async function updateSupplierOwnCatalog(items) {
   });
 }
 
+export async function addSupplierCatalogItem(payload) {
+  return apiCall("/purchasing/my-catalog/items", {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function removeSupplierCatalogItem(ingredientId) {
+  return apiCall(`/purchasing/my-catalog/items/${encodeURIComponent(ingredientId)}`, {
+    method: "DELETE"
+  });
+}
+
 
 export async function getSupplierPriceUpdates() {
   return apiCall("/purchasing/price-updates", {

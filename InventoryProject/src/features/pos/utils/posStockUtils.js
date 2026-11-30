@@ -35,11 +35,11 @@ const getUsableStock = (ing) => {
 
 export const resolveRecipeQuantityForSize = (recipe, cupSizeName, cupSizeObj = null) => {
   if (!recipe) return 0;
-  const normTarget = normalizeSizeKey(cupSizeName);
+  const normTarget = normalizeSizeKey(cupSizeName || cupSizeObj?.name);
 
   if (recipe.size_quantities && typeof recipe.size_quantities === "object" && normTarget) {
     for (const [key, val] of Object.entries(recipe.size_quantities)) {
-      if (normalizeSizeKey(key) === normTarget) {
+      if (normalizeSizeKey(key) === normTarget && val !== "" && val !== null && val !== undefined) {
         const num = Number(val);
         if (Number.isFinite(num) && num >= 0) {
           return num;
@@ -55,9 +55,7 @@ export const resolveRecipeQuantityForSize = (recipe, cupSizeName, cupSizeObj = n
     }
   }
 
-  const baseQty = parseFloat(recipe.quantity_used) || 0;
-  const mult = parseFloat(cupSizeObj?.recipe_multiplier);
-  return baseQty * (Number.isFinite(mult) && mult > 0 ? mult : 1);
+  return parseFloat(recipe.quantity_used) || 0;
 };
 
 export const buildRecipesByProductMap = (recipes = []) => {

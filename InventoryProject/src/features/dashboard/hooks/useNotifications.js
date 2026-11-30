@@ -694,30 +694,53 @@ export const useNotifications = (lowStockItems = EMPTY_LOW_STOCK, userOverride =
       });
     }
 
-    // Process Supplier Price Updates (strictly for procurement managers)
+    // Process Supplier Catalog & Price Updates (strictly for procurement managers)
     if (canViewSuppliers && Array.isArray(priceUpdates)) {
       priceUpdates.forEach((up) => {
         const id = `supp_price_${up.id}`;
         if (dismissedSet.has(id)) return;
-        const count = up.price_changes?.length || up.items_count || 1;
-        const firstChange = up.price_changes?.[0];
-        const detailSnippet = firstChange 
-          ? ` (${firstChange.ingredient_name}: ₱${Number(firstChange.old_price).toFixed(2)} → ₱${Number(firstChange.new_price).toFixed(2)}${firstChange.new_unit ? `, unit ${firstChange.old_unit} → ${firstChange.new_unit}` : ''})`
-          : '';
-
         const actionInfo = resolveNotificationAction({ category: 'SUPPLIER' }, activeUser);
-
         const parsedPriceTime = up.created_at ? new Date(up.created_at).getTime() : NaN;
         const priceTimeNum = Number.isFinite(parsedPriceTime) ? parsedPriceTime : snapshotNowMs;
+
+        let title = `Price Update — ${up.supplier_name}`;
+        let message;
+        let badgeText = 'Price Change';
+        let badgeVariant = 'warning';
+
+        if (up.event_type === 'ADDED' || (up.added_items?.length > 0 && !up.price_changes?.length)) {
+          const added = up.added_items || [];
+          const first = added[0];
+          const snippet = first ? ` (${first.ingredient_name} at ₱${Number(first.new_price || 0).toFixed(2)} / ${first.new_unit || 'Unit'})` : '';
+          title = `New Catalog Item — ${up.supplier_name}`;
+          message = `${up.supplier_name} added ${added.length || 1} product(s) to their supply catalog${snippet}.`;
+          badgeText = 'Item Added';
+          badgeVariant = 'success';
+        } else if (up.event_type === 'REMOVED' || (up.removed_items?.length > 0 && !up.price_changes?.length)) {
+          const removed = up.removed_items || [];
+          const first = removed[0];
+          const snippet = first ? ` (${first.ingredient_name})` : '';
+          title = `Catalog Item Removed — ${up.supplier_name}`;
+          message = `${up.supplier_name} removed ${removed.length || 1} product(s) from their supply catalog${snippet}.`;
+          badgeText = 'Item Removed';
+          badgeVariant = 'danger';
+        } else {
+          const count = up.price_changes?.length || up.items_count || 1;
+          const firstChange = up.price_changes?.[0];
+          const detailSnippet = firstChange
+            ? ` (${firstChange.ingredient_name}: ₱${Number(firstChange.old_price).toFixed(2)} → ₱${Number(firstChange.new_price).toFixed(2)}${firstChange.new_unit ? `, unit ${firstChange.old_unit} → ${firstChange.new_unit}` : ''})`
+            : '';
+          message = `${up.supplier_name} updated catalog prices for ${count} raw material(s)${detailSnippet}. Click to inspect their catalog.`;
+        }
 
         list.push({
           id,
           category: 'SUPPLIER',
           type: 'SUPPLIER_PRICE_UPDATE',
-          title: `Price Update — ${up.supplier_name}`,
-          message: `${up.supplier_name} updated catalog prices for ${count} raw material(s)${detailSnippet}. Click to inspect their catalog.`,
-          badgeText: 'Price Change',
-          badgeVariant: 'warning',
+          title,
+          message,
+          badgeText,
+          badgeVariant,
           actionTab: actionInfo.actionTab,
           actionLabel: actionInfo.actionLabel,
           timestamp: priceTimeNum,

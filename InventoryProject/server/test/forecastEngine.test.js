@@ -59,3 +59,18 @@ test('expiry risk: stock that cannot be used before it expires', () => {
   assert.equal(quantityAtRiskOfExpiry(lots, 2), 4);
   assert.equal(quantityAtRiskOfExpiry(lots, 10), 0);
 });
+
+test('season is per day and uses several past years, so the forecast is not one repeated week', () => {
+  // flat 5/day, except a busy fortnight (15/day) in each of the last 2 years that falls 8-14 days after asOf
+  const units = build(1200, (d, i) => {
+    for (const shift of [364, 728]) {
+      const ahead = (i - shift) * -1; // days after asOf in that year's frame
+      if (ahead >= 8 && ahead <= 14) return 15;
+    }
+    return 5;
+  });
+  const f = forecastFromHistory(units, asOf, '2023-01-01', { horizon: 21 });
+  const week = (w) => f.daily.slice(w * 7, w * 7 + 7).reduce((s, d) => s + d.units, 0);
+  assert.ok(week(1) > week(0) * 1.1, `week 2 (${week(1)}) should be well above week 1 (${week(0)})`);
+  assert.ok(f.seasonPct > 0);
+});

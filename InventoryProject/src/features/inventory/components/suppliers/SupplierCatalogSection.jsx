@@ -1,7 +1,13 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { getSupplierOwnCatalog, updateSupplierOwnCatalog } from '../../../../api/purchasingApi';
+import {
+  getSupplierOwnCatalog,
+  updateSupplierOwnCatalog,
+  addSupplierCatalogItem,
+  removeSupplierCatalogItem
+} from '../../../../api/purchasingApi';
 import Pagination from '../../../../components/shared/Pagination';
 import { TableSkeleton } from '../../../../components/shared/SkeletonLoader';
+import SearchableIngredientSelect from '../../../../components/shared/SearchableIngredientSelect';
 import { INPUT_LIMITS, validateAmountInput } from '../../../../utils/validationUtils';
 
 const RAW_MATERIAL_CATEGORIES = [
@@ -34,6 +40,20 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
   
   // Track edited values: { [ingredient_id]: { price, purchase_unit } }
   const [edits, setEdits] = useState({});
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [addMode, setAddMode] = useState('EXISTING'); // 'EXISTING' | 'NEW'
+  const [addingItem, setAddingItem] = useState(false);
+  const [confirmRemoveId, setConfirmRemoveId] = useState(null);
+  const [removingId, setRemovingId] = useState(null);
+  const [newItemForm, setNewItemForm] = useState({
+    ingredient_id: '',
+    default_purchase_unit: '',
+    default_price: '',
+    new_name: '',
+    new_category: RAW_MATERIAL_CATEGORIES[0],
+    new_unit: 'G',
+    new_conversion_factor: '1000'
+  });
 
   const loadCatalog = async () => {
     try {
@@ -81,6 +101,131 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
   const items = useMemo(() => {
     return catalog?.supplier_ingredients || [];
   }, [catalog]);
+
+  const availableIngredients = useMemo(() => {
+    return catalog?.available_ingredients || [];
+  }, [catalog]);
+
+  const resetAddForm = () => {
+    setNewItemForm({
+      ingredient_id: '',
+      default_purchase_unit: '',
+      default_price: '',
+      new_name: '',
+      new_category: RAW_MATERIAL_CATEGORIES[0],
+      new_unit: 'G',
+      new_conversion_factor: '1000'
+    });
+  };
+
+  const handleSelectExistingToAdd = (ingredientId) => {
+    const matched = availableIngredients.find((i) => String(i.id) === String(ingredientId));
+    setNewItemForm((prev) => ({
+      ...prev,
+      ingredient_id: ingredientId,
+      default_purchase_unit: matched?.purchase_unit || matched?.unit || prev.default_purchase_unit || 'Pack'
+    }));
+  };
+
+  const handleAddCatalogItem = async (e) => {
+    e.preventDefault();
+    setError('');
+    setSuccessMsg('');
+
+    const priceCheck = validateAmountInput(newItemForm.default_price === '' ? 0 : newItemForm.default_price, {
+      label: 'Agreed price',
+      min: 0,
+      max: INPUT_LIMITS.PURCHASE_COST_MAX
+    });
+    if (!priceCheck.valid) {
+      setError(priceCheck.error);
+      return;
+    }
+
+    const cleanUnit = String(newItemForm.default_purchase_unit || '').trim();
+    if (!cleanUnit || cleanUnit.length > 40) {
+      setError('Purchase unit must be between 1 and 40 characters.');
+      return;
+    }
+
+    let payload;
+    if (addMode === 'EXISTING') {
+      if (!newItemForm.ingredient_id) {
+        setError('Please select a raw material to add to your catalog.');
+        return;
+      }
+      payload = {
+        ingredient_id: newItemForm.ingredient_id,
+        default_purchase_unit: cleanUnit,
+        default_price: priceCheck.numericValue
+      };
+    } else {
+      const cleanName = String(newItemForm.new_name || '').trim();
+      if (cleanName.length < 2 || cleanName.length > 100) {
+        setError('New product name must be between 2 and 100 characters.');
+        return;
+      }
+      const convCheck = validateAmountInput(newItemForm.new_conversion_factor, {
+        label: 'Yield / conversion factor',
+        min: 0.0001,
+        max: 1000000,
+        allowZero: false
+      });
+      if (!convCheck.valid) {
+        setError(convCheck.error);
+        return;
+      }
+      payload = {
+        default_purchase_unit: cleanUnit,
+        default_price: priceCheck.numericValue,
+        new_ingredient: {
+          name: cleanName,
+          category: newItemForm.new_category,
+          unit: newItemForm.new_unit,
+          purchase_unit: cleanUnit,
+          conversion_factor: convCheck.numericValue
+        }
+      };
+    }
+
+    try {
+      setAddingItem(true);
+      const res = await addSupplierCatalogItem(payload);
+      const addedName = res?.added_item?.ingredient_name || 'item';
+      setSuccessMsg(`Added "${addedName}" to your catalog. The shop has been notified.`);
+      resetAddForm();
+      setShowAddForm(false);
+      await loadCatalog();
+      setTimeout(() => setSuccessMsg(''), 6000);
+    } catch (err) {
+      setError(err.message || 'Failed to add item to your catalog.');
+    } finally {
+      setAddingItem(false);
+    }
+  };
+
+  const handleRemoveCatalogItem = async (ingredientId, itemName) => {
+    setError('');
+    setSuccessMsg('');
+    try {
+      setRemovingId(ingredientId);
+      await removeSupplierCatalogItem(ingredientId);
+      setConfirmRemoveId(null);
+      setEdits((prev) => {
+        if (!prev[ingredientId]) return prev;
+        const next = { ...prev };
+        delete next[ingredientId];
+        return next;
+      });
+      setSuccessMsg(`Removed "${itemName}" from your catalog. The shop has been notified.`);
+      await loadCatalog();
+      setTimeout(() => setSuccessMsg(''), 6000);
+    } catch (err) {
+      setError(err.message || 'Failed to remove item from your catalog.');
+    } finally {
+      setRemovingId(null);
+    }
+  };
 
   const categoryCounts = useMemo(() => {
     const counts = { ALL: items.length };
@@ -157,7 +302,7 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
 
     const payload = [];
     for (const [ingredientId, change] of Object.entries(edits)) {
-      const original = items.find(i => (i.ingredient_id || i.ingredients?.id) === ingredientId);
+      const original = items.find(i => String(i.ingredient_id || i.ingredients?.id) === String(ingredientId));
       const itemName = original?.ingredients?.name || 'item';
 
       const finalUnit = String(
@@ -262,10 +407,11 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
   }, [items, searchTerm, selectedCategory, statusFilter, sortOption, edits]);
 
   const totalPages = Math.ceil(filteredItems.length / itemsPerPage) || 1;
+  const safePage = Math.min(currentPage, totalPages);
   const paginatedItems = useMemo(() => {
-    const start = (currentPage - 1) * itemsPerPage;
+    const start = (safePage - 1) * itemsPerPage;
     return filteredItems.slice(start, start + itemsPerPage);
-  }, [filteredItems, currentPage, itemsPerPage]);
+  }, [filteredItems, safePage, itemsPerPage]);
 
   if (loading) {
     return (
@@ -443,6 +589,20 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
 
             <button
               type="button"
+              onClick={() => {
+                setError('');
+                setShowAddForm((v) => !v);
+              }}
+              className="px-4 py-2 text-xs font-bold uppercase tracking-wider rounded-xl bg-white hover:bg-zinc-100 text-zinc-900 border border-zinc-300 transition-colors cursor-pointer flex items-center gap-1.5"
+            >
+              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+              </svg>
+              <span>{showAddForm ? 'Close Add Form' : 'Add Product'}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={handleSaveAll}
               disabled={dirtyCount === 0 || saving}
               className={`px-4 py-2 text-xs font-bold uppercase tracking-wider rounded-xl transition-all flex items-center gap-2 cursor-pointer ${
@@ -525,6 +685,181 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
         </div>
       </div>
 
+      {showAddForm && (
+        <form onSubmit={handleAddCatalogItem} className="bg-white border border-zinc-300 rounded-2xl p-5 shadow-xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-100 pb-3">
+            <div>
+              <h3 className="m-0 text-sm font-extrabold text-zinc-900 uppercase tracking-wider">Add Product to Supply Catalog</h3>
+              <p className="m-0 text-xs text-zinc-500 mt-0.5">
+                Pick a material the shop already tracks, or introduce a new product you sell.
+              </p>
+            </div>
+            <div className="inline-flex p-1 bg-zinc-100 rounded-xl border border-zinc-200 gap-1 text-xs">
+              <button
+                type="button"
+                onClick={() => setAddMode('EXISTING')}
+                className={`px-3 py-1 rounded-lg font-bold cursor-pointer border-none ${
+                  addMode === 'EXISTING' ? 'bg-zinc-900 text-white' : 'bg-transparent text-zinc-600 hover:text-zinc-900'
+                }`}
+              >
+                Store Catalog ({availableIngredients.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setAddMode('NEW')}
+                className={`px-3 py-1 rounded-lg font-bold cursor-pointer border-none ${
+                  addMode === 'NEW' ? 'bg-zinc-900 text-white' : 'bg-transparent text-zinc-600 hover:text-zinc-900'
+                }`}
+              >
+                New Product
+              </button>
+            </div>
+          </div>
+
+          {addMode === 'EXISTING' ? (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+              <div className="flex flex-col gap-1">
+                <label className="text-[11px] font-bold text-zinc-600 uppercase">Raw Material *</label>
+                <SearchableIngredientSelect
+                  ingredients={availableIngredients}
+                  value={newItemForm.ingredient_id}
+                  onChange={handleSelectExistingToAdd}
+                  placeholder={availableIngredients.length > 0 ? 'Select item to supply...' : 'All store items already in catalog'}
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label className="text-[11px] font-bold text-zinc-600 uppercase">Purchase / Pack Unit *</label>
+                <input
+                  type="text"
+                  maxLength={40}
+                  placeholder="e.g. 1L Carton, Bag"
+                  value={newItemForm.default_purchase_unit}
+                  onChange={(e) => setNewItemForm((p) => ({ ...p, default_purchase_unit: e.target.value }))}
+                  className="px-3 py-2 text-xs font-semibold bg-white border border-gray-300 rounded-lg focus:outline-none focus:border-zinc-900"
+                  required
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label className="text-[11px] font-bold text-zinc-600 uppercase">Selling Price (₱) *</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  max="1000000"
+                  placeholder="0.00"
+                  value={newItemForm.default_price}
+                  onChange={(e) => setNewItemForm((p) => ({ ...p, default_price: e.target.value }))}
+                  className="px-3 py-2 text-xs font-bold font-mono bg-white border border-gray-300 rounded-lg focus:outline-none focus:border-zinc-900"
+                  required
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 items-end">
+              <div className="flex flex-col gap-1">
+                <label className="text-[11px] font-bold text-zinc-600 uppercase">Product Name *</label>
+                <input
+                  type="text"
+                  maxLength={100}
+                  placeholder="e.g. Matcha Ceremonial Grade"
+                  value={newItemForm.new_name}
+                  onChange={(e) => setNewItemForm((p) => ({ ...p, new_name: e.target.value }))}
+                  className="px-3 py-2 text-xs font-semibold bg-white border border-gray-300 rounded-lg focus:outline-none focus:border-zinc-900"
+                  required
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label className="text-[11px] font-bold text-zinc-600 uppercase">Category *</label>
+                <select
+                  value={newItemForm.new_category}
+                  onChange={(e) => setNewItemForm((p) => ({ ...p, new_category: e.target.value }))}
+                  className="px-3 py-2 text-xs font-semibold bg-white border border-gray-300 rounded-lg cursor-pointer"
+                >
+                  {RAW_MATERIAL_CATEGORIES.map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex flex-col gap-1">
+                <label className="text-[11px] font-bold text-zinc-600 uppercase">Purchase Unit *</label>
+                <input
+                  type="text"
+                  maxLength={40}
+                  placeholder="e.g. 1 kg Pack"
+                  value={newItemForm.default_purchase_unit}
+                  onChange={(e) => setNewItemForm((p) => ({ ...p, default_purchase_unit: e.target.value }))}
+                  className="px-3 py-2 text-xs font-semibold bg-white border border-gray-300 rounded-lg focus:outline-none focus:border-zinc-900"
+                  required
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label className="text-[11px] font-bold text-zinc-600 uppercase">Base Stock Unit *</label>
+                <select
+                  value={newItemForm.new_unit}
+                  onChange={(e) => {
+                    const nextUnit = e.target.value;
+                    const defaultConv = nextUnit === 'G' || nextUnit === 'ML' ? '1000' : '1';
+                    setNewItemForm((p) => ({ ...p, new_unit: nextUnit, new_conversion_factor: defaultConv }));
+                  }}
+                  className="px-3 py-2 text-xs font-semibold bg-white border border-gray-300 rounded-lg cursor-pointer"
+                >
+                  {['G', 'ML', 'KG', 'L', 'PIECE'].map((u) => (
+                    <option key={u} value={u}>{u}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex flex-col gap-1">
+                <label className="text-[11px] font-bold text-zinc-600 uppercase">Yield per Pack ({newItemForm.new_unit}) *</label>
+                <input
+                  type="number"
+                  step="any"
+                  min="0.0001"
+                  max="1000000"
+                  value={newItemForm.new_conversion_factor}
+                  onChange={(e) => setNewItemForm((p) => ({ ...p, new_conversion_factor: e.target.value }))}
+                  className="px-3 py-2 text-xs font-bold font-mono bg-white border border-gray-300 rounded-lg focus:outline-none focus:border-zinc-900"
+                  required
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label className="text-[11px] font-bold text-zinc-600 uppercase">Selling Price (₱) *</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  max="1000000"
+                  placeholder="0.00"
+                  value={newItemForm.default_price}
+                  onChange={(e) => setNewItemForm((p) => ({ ...p, default_price: e.target.value }))}
+                  className="px-3 py-2 text-xs font-bold font-mono bg-white border border-gray-300 rounded-lg focus:outline-none focus:border-zinc-900"
+                  required
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2 border-t border-zinc-100">
+            <button
+              type="button"
+              onClick={() => {
+                setShowAddForm(false);
+                resetAddForm();
+              }}
+              className="px-4 py-2 text-xs font-bold text-zinc-700 bg-white border border-zinc-300 rounded-xl hover:bg-zinc-50 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={addingItem}
+              className="px-5 py-2 text-xs font-bold uppercase tracking-wider text-white bg-zinc-900 hover:bg-black rounded-xl border-none cursor-pointer disabled:opacity-50"
+            >
+              {addingItem ? 'Adding...' : 'Add to Catalog'}
+            </button>
+          </div>
+        </form>
+      )}
+
       <div className="bg-white border border-gray-200 rounded-2xl overflow-hidden shadow-xs">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
@@ -585,12 +920,13 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
                     )}
                   </div>
                 </th>
+                <th className="py-3 px-4 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100 text-xs font-medium">
               {filteredItems.length === 0 ? (
                 <tr>
-                  <td colSpan="7" className="py-12 text-center text-gray-400 font-semibold">
+                  <td colSpan="8" className="py-12 text-center text-gray-400 font-semibold">
                     <div className="flex flex-col items-center justify-center gap-2">
                       <span>No materials found matching your filters.</span>
                       {isFiltered && (
@@ -700,6 +1036,37 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
                           </span>
                         )}
                       </td>
+
+                      <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                        {confirmRemoveId === ingredientId ? (
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={removingId === ingredientId}
+                              onClick={() => handleRemoveCatalogItem(ingredientId, ing.name || 'this item')}
+                              className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-rose-600 hover:bg-rose-700 text-white border-none cursor-pointer disabled:opacity-50"
+                            >
+                              {removingId === ingredientId ? 'Removing...' : 'Confirm'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={removingId === ingredientId}
+                              onClick={() => setConfirmRemoveId(null)}
+                              className="px-2 py-1 rounded-lg text-[11px] font-semibold bg-white border border-gray-300 text-gray-700 hover:bg-gray-50 cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmRemoveId(ingredientId)}
+                            className="px-2.5 py-1 rounded-lg text-[11px] font-bold text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200 cursor-pointer"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </td>
                     </tr>
                   );
                 })
@@ -710,7 +1077,7 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
 
         {filteredItems.length > 0 && (
           <Pagination
-            currentPage={currentPage}
+            currentPage={safePage}
             totalPages={totalPages}
             totalItems={filteredItems.length}
             itemsPerPage={itemsPerPage}

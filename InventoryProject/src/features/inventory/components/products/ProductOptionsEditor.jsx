@@ -179,9 +179,6 @@ const ProductOptionsEditor = ({
                         <span className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
                           +₱{Number(sz.price_add || 0).toFixed(2)}
                         </span>
-                        <span className="text-[11px] font-semibold text-gray-600 bg-gray-100 px-1.5 py-0.5 rounded">
-                          ×{Number(sz.recipe_multiplier) > 0 ? sz.recipe_multiplier : 1}
-                        </span>
                         {typeof onSetBaseSize === 'function' && (sz.is_base || (!hasBase && idx === 0)) && (
                           <span className="text-[10px] font-bold text-blue-700 bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded">
                             Base
@@ -250,18 +247,6 @@ const ProductOptionsEditor = ({
                           className="px-2.5 py-1.5 border border-gray-300 rounded text-xs font-semibold bg-white"
                         />
                       </div>
-                      <div className="flex flex-col gap-1">
-                        <label className="text-[10px] font-bold text-gray-500 uppercase">Recipe Multiplier (0.1 - 10)</label>
-                        <input
-                          type="number"
-                          min="0.1"
-                          max="10"
-                          step="0.05"
-                          value={sz.recipe_multiplier ?? 1}
-                          onChange={(e) => onUpdateSize(idx, { recipe_multiplier: e.target.value === '' ? 1 : parseFloat(e.target.value) || 1 })}
-                          className="px-2.5 py-1.5 border border-gray-300 rounded text-xs font-semibold bg-white"
-                        />
-                      </div>
                       <div className="flex flex-col gap-1 sm:col-span-2">
                         <label className="text-[10px] font-bold text-gray-500 uppercase">Cup Material</label>
                         <SearchableIngredientSelect
@@ -309,7 +294,7 @@ const ProductOptionsEditor = ({
         )}
 
         <div className="flex flex-col gap-2 p-3 bg-gray-50 rounded-lg border border-gray-200">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <div className="flex flex-col gap-1"><label className="text-[10px] font-bold text-gray-600 uppercase tracking-wider">Size</label><input
               type="text"
               maxLength={40}
@@ -326,17 +311,6 @@ const ProductOptionsEditor = ({
               placeholder="0"
               value={newSize.price_add}
               onChange={(e) => setNewSize({ ...newSize, price_add: e.target.value })}
-              className="px-3 py-1.5 border border-gray-300 rounded-lg text-xs font-semibold bg-white focus:outline-none focus:border-gray-900"
-            /></div>
-            <div className="flex flex-col gap-1"><label className="text-[10px] font-bold text-gray-600 uppercase tracking-wider">Recipe multiplier</label><input
-              type="number"
-              min="0.1"
-              max="10"
-              step="0.05"
-              placeholder="1"
-              value={newSize.recipe_multiplier}
-              onChange={(e) => setNewSize({ ...newSize, recipe_multiplier: e.target.value })}
-              title="Fallback recipe multiplier (0.1 - 10)"
               className="px-3 py-1.5 border border-gray-300 rounded-lg text-xs font-semibold bg-white focus:outline-none focus:border-gray-900"
             /></div>
           </div>

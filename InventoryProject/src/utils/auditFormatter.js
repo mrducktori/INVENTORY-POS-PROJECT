@@ -48,6 +48,8 @@ const ACTION_LABELS = {
   SUPPLIER_ARCHIVED: 'Supplier Archived',
   SUPPLIER_RESTORED: 'Supplier Restored',
   SUPPLIER_CATALOG_PRICES_UPDATED: 'Supplier Prices Updated',
+  SUPPLIER_CATALOG_ITEM_ADDED: 'Supplier Item Added',
+  SUPPLIER_CATALOG_ITEM_REMOVED: 'Supplier Item Removed',
   SUPPLIER_PRICE_UPDATES_READ: 'Supplier Price Alerts Viewed',
   SHIFT_OPENED: 'Shift Opened',
   SHIFT_Z_READING_CLOSED: 'Shift Closed (Z-Reading)',
@@ -307,6 +309,18 @@ export const formatAuditDescription = (action, rawDetails) => {
     }
     case 'BACKORDER_PO_CREATED':
       return `Created backorder PO #${shortCode(d.po_id)} for remaining undelivered items.`;
+    case 'SUPPLIER_CATALOG_ITEM_ADDED': {
+      const added = Array.isArray(d.added_items) ? d.added_items[0] : null;
+      const itemLabel = added?.ingredient_name
+        ? `"${added.ingredient_name}" at ${formatCurrency(added.new_price || 0)}${added.new_unit ? ` / ${added.new_unit}` : ''}`
+        : 'a catalog item';
+      return `${d.supplier_name || 'Supplier'} added ${itemLabel} to their catalog.`;
+    }
+    case 'SUPPLIER_CATALOG_ITEM_REMOVED': {
+      const removed = Array.isArray(d.removed_items) ? d.removed_items[0] : null;
+      const itemLabel = removed?.ingredient_name ? `"${removed.ingredient_name}"` : 'a catalog item';
+      return `${d.supplier_name || 'Supplier'} removed ${itemLabel} from their catalog.`;
+    }
     case 'STOCKTAKE_RECONCILED':
       return `Saved stock count across ${d.total_counted ?? d.items_counted ?? 0} material(s) (${d.adjusted_count ?? 0} adjusted).`;
     case 'OCR_DOCUMENT_SCANNED':

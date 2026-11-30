@@ -165,10 +165,7 @@ export const resolveRecipeQuantityForSize = (recipe, cupSizeName, cupSizeObj = n
     return parseFloat(recipe.quantity_used) || 0;
   }
 
-  const baseQty = parseFloat(recipe.quantity_used) || 0;
-  const mult = parseFloat(cupSizeObj?.recipe_multiplier);
-  const effectiveMult = Number.isFinite(mult) && mult > 0 ? mult : 1;
-  return baseQty * effectiveMult;
+  return parseFloat(recipe.quantity_used) || 0;
 };
 
 export const recalculateProductEstimatedCost = async (productId) => {

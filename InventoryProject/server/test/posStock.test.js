@@ -4,6 +4,7 @@ import * as pos from "../services/posService.js";
 import * as ops from "../services/posOperationsService.js";
 import { isPurchaseOrderOverdue } from "../services/purchasingService.js";
 import { extractGcashReferenceFromText } from "../services/ocrService.js";
+import { resolveRecipeQuantityForSize } from "../services/recipesService.js";
 
 test("relative stock math", () => {
   assert.equal(pos.computeNextProductStock(5, -3), 2);
@@ -280,4 +281,16 @@ test("normalizePosSettings strict promo checks and ewallet defaults", () => {
       ),
     { status: 400 }
   );
+});
+
+
+test("resolveRecipeQuantityForSize uses explicit size_quantities and never auto-scales by recipe_multiplier", () => {
+  const recipe = {
+    quantity_used: 30,
+    size_quantities: { "22 oz": 50 }
+  };
+  assert.equal(resolveRecipeQuantityForSize(recipe, "22 oz", { name: "22 oz", recipe_multiplier: 1.5 }), 50);
+  // No size override -> uses exact base quantity_used (30), NOT 30 * 1.5 = 45
+  assert.equal(resolveRecipeQuantityForSize(recipe, "16 oz", { name: "16 oz", recipe_multiplier: 1.5 }), 30);
+  assert.equal(resolveRecipeQuantityForSize({ quantity_used: 20 }, "12 oz", { name: "12 oz", recipe_multiplier: 2 }), 20);
 });

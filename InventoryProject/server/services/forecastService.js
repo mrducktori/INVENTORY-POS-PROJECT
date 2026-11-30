@@ -4,9 +4,9 @@
 //   1. Weekday baseline: average units sold on each weekday over the last 8 weeks,
 //      counting days with zero sales (a slow Tuesday is real data, not missing data).
 //   2. Trend: last 4 weeks vs the 4 weeks before, damped (square root) and capped.
-//   3. Season: how last year's next weeks compared with last year's previous 4 weeks
-//      (same weekdays, 364 days back), capped; only used when last year has enough sales.
-//   forecast(day) = baseline[weekday] x trend x season
+//   3. Season, per day: how the same days in each of the last 3 years compared with the 4 weeks before
+//      that year's "today" (same weekdays, 364 days back), averaged and capped; years with too few sales are skipped.
+//   forecast(day) = baseline[weekday] x trend x season(day)
 // Accuracy is measured, not invented: the same method is re-run as if it were 4 weeks ago
 // and compared with what actually sold (weekly totals).
 // Gemini only writes the nightly plain-language explanation; it never changes the numbers.
@@ -21,6 +21,7 @@ const WINDOW_DAYS = 56;
 const TREND_DAYS = 28;
 const BACKTEST_DAYS = 28;
 const LAST_YEAR_OFFSET = 364; // 52 weeks: keeps weekdays aligned
+const SEASON_YEARS = 3; // how many past years the seasonal curve looks back
 const SAFETY_DAYS = 2;
 const ORDER_COVER_DAYS = 7;
 const DEFAULT_LEAD_TIME_DAYS = 3;
@@ -89,18 +90,31 @@ export const forecastFromHistory = (unitsByDate, asOf, firstDate, { horizon = 14
   const trendRatio = previous === null ? 1 : (recent + 1) / (previous + 1);
   const trendFactor = clamp(Math.sqrt(trendRatio), 0.85, 1.2);
 
-  const lyAsOf = addDays(asOf, -LAST_YEAR_OFFSET);
-  const lyRecent = sumRange(unitsByDate, addDays(lyAsOf, -(TREND_DAYS - 1)), lyAsOf);
-  const lyNext = sumRange(unitsByDate, addDays(lyAsOf, 1), addDays(lyAsOf, horizon));
-  const seasonFactor = lyRecent >= 10 && firstDate <= addDays(lyAsOf, -(TREND_DAYS - 1))
-    ? clamp((lyNext / horizon) / (lyRecent / TREND_DAYS), 0.75, 1.33)
-    : 1;
+  // Season: for each future day, how the same time in earlier years (364 days = whole weeks back, so weekdays
+  // line up) compared with the 4 weeks before that year's "today". Averaged over up to SEASON_YEARS years, so the
+  // curve rises and falls across the horizon instead of being one flat number. Capped; a year with too few sales is skipped.
+  const seasonYears = [];
+  for (let y = 1; y <= SEASON_YEARS; y += 1) {
+    const shift = LAST_YEAR_OFFSET * y;
+    const baseStart = addDays(asOf, -shift - (TREND_DAYS - 1));
+    const base = sumRange(unitsByDate, baseStart, addDays(asOf, -shift));
+    if (base >= 10 && firstDate <= baseStart) seasonYears.push({ shift, perDay: base / TREND_DAYS });
+  }
+  const seasonOn = (date) => {
+    if (seasonYears.length === 0) return 1;
+    const sum = seasonYears.reduce((s, { shift, perDay }) => s + sumRange(unitsByDate, addDays(date, -shift - 3), addDays(date, -shift + 3)) / 7 / perDay, 0);
+    return clamp(sum / seasonYears.length, 0.75, 1.33);
+  };
 
   const daily = [];
+  let seasonSum = 0;
   for (let i = 1; i <= horizon; i += 1) {
     const date = addDays(asOf, i);
-    daily.push({ date, units: round1(weekdayBase[weekdayOf(date)] * trendFactor * seasonFactor) });
+    const sf = seasonOn(date);
+    seasonSum += sf;
+    daily.push({ date, units: round1(weekdayBase[weekdayOf(date)] * trendFactor * sf) });
   }
+  const seasonFactor = seasonSum / horizon;
 
   let status = "OK";
   if (historyDays < 14) status = "NEW_PRODUCT";
@@ -318,7 +332,7 @@ export const getForecastOverview = async ({ horizon = 14 } = {}) => {
     return forecastCache.value;
   }
 
-  const from = addDays(asOf, -(LAST_YEAR_OFFSET + TREND_DAYS + BACKTEST_DAYS));
+  const from = addDays(asOf, -(LAST_YEAR_OFFSET * SEASON_YEARS + TREND_DAYS + BACKTEST_DAYS + 7));
   const [rows, productsRes, insights] = await Promise.all([
     loadDailyRows(from, asOf),
     supabase.from("products").select("id, name, category, price, track_stock, stock_quantity, is_archived, created_at"),
