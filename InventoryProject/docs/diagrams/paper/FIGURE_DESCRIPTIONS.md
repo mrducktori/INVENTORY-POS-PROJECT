@@ -7,11 +7,11 @@ Files: `dfd/` (`DFD_Level0` and one whole `DFD_Level1`) and `flowcharts/` (22 pa
 
 ## Dataflow Diagram Level 0 (`dfd/DFD_Level0`)
 
-The Level 0 Data Flow Diagram illustrates the overall interaction between the **Integrated Inventory Management System with POS** and its external entities: Staff/Cashier, Admin/Owner, Supplier, Customer, and Gemini API. It presents the main data exchanged between the system and each external entity without showing the internal processes or databases.
+The Level 0 Data Flow Diagram illustrates the overall interaction between the **Integrated Inventory Management System with POS** and its external entities: Staff/Cashier, Admin/Owner, Supplier, and Gemini API. It presents the main data exchanged between the system and each external entity without showing the internal processes or databases.
 
 The **Staff/Cashier** provides login details, orders, payment and discount details, GCash receipts, stock received, wastage reports, and product requests. In return, the system provides the login result, receipts and change, the order queue, and stock information and alerts. The **Admin/Owner** provides login credentials, product and recipe details, raw material and supplier details, purchase orders, void approvals, account and permission updates, feature switches and POS settings, website content, and report requests. The system then returns account status, inventory status, purchase order status, reports, forecasts, and audit and transaction logs.
 
-The system communicates with the **Supplier** by sending purchase orders, delivery dates, and catalog notifications, and receiving login credentials, order responses and proposals, expiry dates, and catalog and price updates. The **Customer** sends menu browsing requests and receives the digital menu, promotions, and store information from the public website. Lastly, the system sends sales history, GCash receipt images, and delivery document images to the **Gemini API**, and receives forecast adjustments, reference numbers, and scanned item details.
+The system communicates with the **Supplier** by sending purchase orders, delivery dates, and catalog notifications, and receiving login credentials, order responses and proposals, expiry dates, and catalog and price updates. Lastly, the system sends sales history, GCash receipt images, and delivery document images to the **Gemini API**, and receives forecast adjustments, reference numbers, and scanned item details.
 
 ---
 
@@ -27,7 +27,7 @@ The Level 1 Data Flow Diagram presents the internal processes and data stores of
 - **6.0 Manage Raw Materials:** Manages raw material records, units, conversions, and low-stock levels, and provides stock information, low-stock alerts, and expiry alerts from the inventory and batch data.
 - **7.0 Reports, Forecasting, and Logs:** Generates sales, inventory, stock movement, and wastage reports, the receipt journal, and audit and transaction logs. It builds demand forecasts from daily sales, special dates, and the Gemini API adjustments, and returns them to the Admin/Owner.
 - **8.0 Account and Access Control:** Manages user accounts, roles, and custom permissions, and records account activity in the Audit Log Database.
-- **9.0 Manage CMS Content and System Settings:** Allows the Admin/Owner to manage website content, POS settings (payment methods, promotions, and discount types), and feature switches. It also serves the public menu board and promotions to customers.
+- **9.0 Manage CMS Content and System Settings:** Allows the Admin/Owner to manage website content, POS settings (payment methods, promotions, and discount types), and feature switches. It also publishes the live menu board and store information.
 
 The system uses eleven data stores to maintain its records:
 
@@ -43,7 +43,7 @@ The system uses eleven data stores to maintain its records:
 - D10 – Batch Inventory Database
 - D11 – Forecast Database
 
-Changes from the old paper: Customer entity added; D8 renamed; D11 added (so "ten data stores" becomes "eleven"); process 9.0 renamed.
+Changes from the old paper: Customer removed per panel revision; D8 renamed; D11 added (so "ten data stores" becomes "eleven"); process 9.0 renamed.
 
 ---
 
