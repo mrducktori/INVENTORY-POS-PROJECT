@@ -267,6 +267,7 @@ export const voidOrRefundSale = async (req, res) => {
       sale_id: req.params.id,
       action_type: req.body?.action_type,
       reason: req.body?.reason,
+      manager_pin: req.body?.manager_pin,
       manager_username: req.body?.manager_username,
       manager_password: req.body?.manager_password,
       requested_by_user: req.user

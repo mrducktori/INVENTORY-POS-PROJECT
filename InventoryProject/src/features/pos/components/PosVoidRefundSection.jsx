@@ -21,6 +21,8 @@ const PosVoidRefundSection = () => {
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [managerUsername, setManagerUsername] = useState('');
   const [managerPassword, setManagerPassword] = useState('');
+  const [managerPin, setManagerPin] = useState('');
+  const [authMode, setAuthMode] = useState('PIN'); // 'PIN' is the main way; 'LOGIN' = manager username + password
   const [modalError, setModalError] = useState('');
 
   const authModalRef = useRef(null);
@@ -99,6 +101,8 @@ const PosVoidRefundSection = () => {
 
     setManagerUsername('');
     setManagerPassword('');
+    setManagerPin('');
+    setAuthMode('PIN');
     setModalError('');
     setShowAuthModal(true);
   };
@@ -109,13 +113,20 @@ const PosVoidRefundSection = () => {
     setModalError('');
 
     const cleanUsername = managerUsername.trim();
-    if (cleanUsername.length < 2) {
-      setModalError('Enter a valid Manager username.');
-      return;
-    }
-    if (!managerPassword) {
-      setModalError('Enter the Manager password.');
-      return;
+    if (authMode === 'PIN') {
+      if (!/^\d{4,8}$/.test(managerPin)) {
+        setModalError('Enter the Manager PIN (4 to 8 digits).');
+        return;
+      }
+    } else {
+      if (cleanUsername.length < 2) {
+        setModalError('Enter a valid Manager username.');
+        return;
+      }
+      if (!managerPassword) {
+        setModalError('Enter the Manager password.');
+        return;
+      }
     }
 
     setSubmitting(true);
@@ -123,8 +134,9 @@ const PosVoidRefundSection = () => {
       const res = await voidOrRefundSale(selectedSale.id, {
         action_type: 'VOID',
         reason: reason.trim(),
-        manager_username: cleanUsername,
-        manager_password: managerPassword
+        ...(authMode === 'PIN'
+          ? { manager_pin: managerPin }
+          : { manager_username: cleanUsername, manager_password: managerPassword })
       });
       const approver = res?.void_record?.approved_by_name || res?.approved_by_name || 'Manager';
       setFormSuccess(
@@ -133,6 +145,7 @@ const PosVoidRefundSection = () => {
       setReason('');
       setManagerUsername('');
       setManagerPassword('');
+      setManagerPin('');
       setShowAuthModal(false);
       await loadSales();
     } catch (err) {
@@ -410,7 +423,9 @@ const PosVoidRefundSection = () => {
 
               <form onSubmit={handleAuthorizeAndVoid} className="p-6 space-y-4">
                 <div className="p-3 bg-gray-50 border border-gray-200 rounded-xl text-xs text-gray-700">
-                  Enter an active <strong className="text-gray-900">Owner</strong> or <strong className="text-gray-900">Admin</strong> username and password to authorize this void and transfer ingredients to Wastage.
+                  {authMode === 'PIN'
+                    ? <>Enter an <strong className="text-gray-900">Owner</strong> or <strong className="text-gray-900">Admin</strong> Manager PIN to authorize this void and transfer ingredients to Wastage.</>
+                    : <>Enter an active <strong className="text-gray-900">Owner</strong> or <strong className="text-gray-900">Admin</strong> username and password to authorize this void and transfer ingredients to Wastage.</>}
                 </div>
 
                 {modalError && (
@@ -419,6 +434,27 @@ const PosVoidRefundSection = () => {
                   </div>
                 )}
 
+                {authMode === 'PIN' ? (
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor="void-mgr-pin" className="text-xs font-bold text-gray-700 uppercase tracking-wider">
+                      Manager PIN *
+                    </label>
+                    <input
+                      id="void-mgr-pin"
+                      type="password"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      autoFocus
+                      required
+                      maxLength={8}
+                      disabled={submitting}
+                      value={managerPin}
+                      onChange={(e) => setManagerPin(e.target.value.replace(/\D/g, ''))}
+                      placeholder="4 to 8 digits"
+                      className="px-3 py-2 border border-gray-300 rounded-lg text-sm font-medium tracking-widest focus:outline-none focus:ring-2 focus:ring-gray-900"
+                    />
+                  </div>
+                ) : (
                 <div className="space-y-3">
                   <div className="flex flex-col gap-1">
                     <label htmlFor="void-mgr-username" className="text-xs font-bold text-gray-700 uppercase tracking-wider">
@@ -455,6 +491,16 @@ const PosVoidRefundSection = () => {
                     />
                   </div>
                 </div>
+                )}
+
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => { setAuthMode((m) => (m === 'PIN' ? 'LOGIN' : 'PIN')); setModalError(''); }}
+                  className="bg-transparent border-none p-0 text-xs font-bold text-gray-600 underline cursor-pointer disabled:opacity-50"
+                >
+                  {authMode === 'PIN' ? 'Use manager username and password instead' : 'Use Manager PIN instead'}
+                </button>
 
                 <div className="flex gap-2.5 pt-2">
                   <button

@@ -1397,6 +1397,7 @@ export const voidOrRefundSale = async ({
   sale_id,
   action_type = "VOID",
   reason,
+  manager_pin,
   manager_username,
   manager_password,
   requested_by_user
@@ -1414,11 +1415,11 @@ export const voidOrRefundSale = async ({
   // Voided completed sales always log their consumed ingredients to Wastage (never restocked).
   const policy = "WASTAGE";
 
-  const approval = await verifyManagerCredentials({
-    username: manager_username,
-    password: manager_password,
-    rateKey: `void:${requested_by_user?.id || "global"}`
-  });
+  // A manager PIN is the main way to authorize; the manager's username + password still works as the alternative.
+  const voidRateKey = `void:${requested_by_user?.id || "global"}`;
+  const approval = String(manager_pin ?? "").trim()
+    ? await verifyManagerPin(manager_pin, voidRateKey)
+    : await verifyManagerCredentials({ username: manager_username, password: manager_password, rateKey: voidRateKey });
 
   const { data: sale, error: saleErr } = await supabase
     .from("sales")
