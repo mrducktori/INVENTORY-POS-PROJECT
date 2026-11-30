@@ -8,7 +8,7 @@ The sections further down ("System Review Handoff (2026-11-24)") are the older r
 - `285fa63` `/my-catalog*` routes gated by the Purchase Orders switch; `.playwright-mcp/` untracked + ignored.
 - `b4fa7c1` Forecasting: per-day seasonal factor averaged over up to 3 past years (old method repeated one identical week); nightly Gemini adjustment range widened to 0.8–1.25 with weekly totals as context; new Owner/Admin "AI forecast test" panel (Gemini code-execution vs engine vs 4-week average, scored on the last 14 days); daily-sales loading is parallel (cold forecast load ~29 s -> ~6 s).
 - Earlier: server-enforced feature switches + per-role hide (Owner can now hide for themselves too) + sub-feature switches, owner-configurable payment methods (CASH/GCASH/MAYA/QRPH/CARD), private `pos-proofs` bucket for Senior/PWD ID photos (auto-created by the server), GCash reference reuse check, idempotent checkout, void audit trail.
-- Verified in a browser as Admin and Owner: feature switches/hide, payment methods tab (Admin read-only), cashier payment form, Senior/PWD name+ID validation, GCash reference paste, forecast test panel, material-request review panel. 65/65 server tests pass, `vite build` OK, eslint = 4 old errors (`routes/products.js:47`, `services/ocrService.js:564,567`).
+- Verified in a browser as Admin and Owner: feature switches/hide, payment methods tab (Admin read-only), cashier payment form, Senior/PWD name+ID validation, GCash reference paste, forecast test panel, material-request review panel. 65/65 server tests pass, `vite build` OK, eslint clean (fixed in `f0d5ece`); POS Store Setup now shows the save notice beside the button.
 
 ## Owner manual steps (not done by code)
 1. Set `SUPABASE_SERVICE_ROLE_KEY` on every server deployment (server refuses to start without it).
@@ -26,10 +26,9 @@ Needs an owner decision:
 
 Small builds:
 - Alert/notification when a supplier material request arrives (today: audit log + the panel only).
-- POS Store Setup "Save Setup" shows no "Saved" confirmation (the save works).
 - GCash reference reuse is read-then-insert: a DB unique index would close the same-moment race (offer the SQL, don't run it).
 - Receipt journal payment filter is client-side over the loaded batch; split sales don't match by leg until the list returns legs.
-- Fix the 4 old eslint errors; correct the CHANGELOG (overclaims in places; missing forecasting + supplier-approval entries).
+- CHANGELOG: correct overclaims; add forecasting + supplier-approval entries.
 - Race in supplier material request submit vs ingredient name check is now covered by the store lock; ingredient creation itself relies on the DB unique-name behaviour.
 
 Never verified (needs a supplier login / throwaway DB): supplier screens (request list, Withdraw/Dismiss), real checkouts, voids, the ID-photo upload against the private bucket, Owner "hide for myself" checkbox in the browser. Gemini's other changes in commits `9e0c252`, `eba81b3`, `1228d5c` (per-cup recipes, product modals) were not reviewed beyond the supplier catalog code.

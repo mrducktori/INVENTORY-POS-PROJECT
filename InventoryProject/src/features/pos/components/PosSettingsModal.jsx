@@ -1071,6 +1071,7 @@ const PosSettingsModal = ({ allIngredients = [], initialSettings = null, onSaved
           >
             Close
           </button>
+          {notice.type === 'success' && !saving && <span role="status" className="mr-auto text-xs font-bold text-emerald-700">✓ {notice.text}</span>}
           {loadFailed && (
             <span className="mr-auto text-xs font-bold text-red-700">
               Settings failed to load; saving is disabled.{' '}
