@@ -226,6 +226,16 @@ const CategorySettingsModal = ({ onClose, allIngredients = [], onCategoriesChang
     setEditSizes((prev) => prev.map((sz, i) => ({ ...sz, is_base: i === index })));
   };
 
+  const handleMoveSize = (index, dir) => {
+    setEditSizes((prev) => {
+      const to = index + dir;
+      if (to < 0 || to >= prev.length) return prev;
+      const next = [...prev];
+      [next[index], next[to]] = [next[to], next[index]];
+      return next;
+    });
+  };
+
   const handleUpdateSize = (index, patch) => {
     setEditSizes((prev) => prev.map((sz, i) => (i === index ? { ...sz, ...patch } : sz)));
   };
@@ -447,6 +457,7 @@ const CategorySettingsModal = ({ onClose, allIngredients = [], onCategoriesChang
                     onRemoveSize={handleRemoveSize}
                     onUpdateSize={handleUpdateSize}
                     onSetBaseSize={handleSetBaseSize}
+                    onMoveSize={handleMoveSize}
                     editAddOns={editAddOns}
                     onAddAddOn={handleAddAddOn}
                     onRemoveAddOn={handleRemoveAddOn}

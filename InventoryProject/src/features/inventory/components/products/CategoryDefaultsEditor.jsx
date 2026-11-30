@@ -12,7 +12,8 @@ const CategoryDefaultsEditor = ({
   editAddOns = [],
   onAddAddOn,
   onRemoveAddOn,
-  onSetBaseSize
+  onSetBaseSize,
+  onMoveSize
 }) => {
   return (
     <div className="space-y-4">
@@ -60,6 +61,7 @@ const CategoryDefaultsEditor = ({
         onAddAddOn={onAddAddOn}
         onRemoveAddOn={onRemoveAddOn}
         onSetBaseSize={onSetBaseSize}
+        onMoveSize={onMoveSize}
       />
     </div>
   );

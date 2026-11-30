@@ -1,4 +1,5 @@
-import React, { useState, useRef, useEffect, useMemo } from 'react';
+import React, { useState, useRef, useEffect, useLayoutEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 
 /**
  * Search-as-you-type combobox for picking an ingredient, with category chips and keyboard
@@ -24,6 +25,8 @@ const SearchableIngredientSelect = ({
   const containerRef = useRef(null);
   const inputRef = useRef(null);
   const listRef = useRef(null);
+  const menuRef = useRef(null);
+  const [menuPos, setMenuPos] = useState(null);
 
   const selectedIngredient = useMemo(() => {
     return ingredients.find(ing => String(ing.id) === String(value));
@@ -74,13 +77,39 @@ const SearchableIngredientSelect = ({
   // Close dropdown on outside click
   useEffect(() => {
     const handleClickOutside = (e) => {
-      if (containerRef.current && !containerRef.current.contains(e.target)) {
-        setIsOpen(false);
-      }
+      if (containerRef.current?.contains(e.target) || menuRef.current?.contains(e.target)) return;
+      setIsOpen(false);
     };
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
+
+  // The menu is portaled to <body> so parents with overflow-hidden / scrolling modals can't clip it.
+  // It opens upward when there is more room above the field than below.
+  useLayoutEffect(() => {
+    if (!isOpen) return undefined;
+    const place = () => {
+      const r = containerRef.current?.getBoundingClientRect();
+      if (!r) return;
+      const below = window.innerHeight - r.bottom - 8;
+      const above = r.top - 8;
+      const up = below < 320 && above > below;
+      setMenuPos({
+        left: r.left,
+        width: r.width,
+        up,
+        y: up ? window.innerHeight - r.top + 6 : r.bottom + 6,
+        maxH: Math.max(0, (up ? above : below) - 6)
+      });
+    };
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+    };
+  }, [isOpen]);
 
   // Clamp highlighted index to valid bounds of filteredIngredients
   const safeHighlightedIndex = filteredIngredients.length > 0
@@ -237,10 +266,21 @@ const SearchableIngredientSelect = ({
         </div>
       </div>
 
-      {isOpen && !disabled && (
-        <div className="absolute left-0 right-0 top-full mt-1.5 bg-white border border-gray-200 rounded-xl shadow-xl z-50 overflow-hidden fade-in">
+      {isOpen && !disabled && menuPos && createPortal(
+        <div
+          ref={menuRef}
+          style={{
+            position: 'fixed',
+            left: menuPos.left,
+            width: menuPos.width,
+            [menuPos.up ? 'bottom' : 'top']: menuPos.y,
+            zIndex: 2000,
+            maxHeight: menuPos.maxH
+          }}
+          className="flex flex-col bg-white border border-gray-200 rounded-xl shadow-xl overflow-hidden fade-in"
+        >
           {showCategoryFilters && (
-            <div className="p-2 border-b border-gray-100 bg-gray-50/80 flex items-center gap-1.5 overflow-x-auto scrollbar-none text-xs">
+            <div className="shrink-0 p-2 border-b border-gray-100 bg-gray-50/80 flex items-center gap-1.5 overflow-x-auto scrollbar-none text-xs">
               {categories.map(cat => (
                 <button
                   key={cat.id}
@@ -260,7 +300,7 @@ const SearchableIngredientSelect = ({
 
           <div 
             ref={listRef}
-            className="max-h-60 overflow-y-auto divide-y divide-gray-50 scrollbar-thin scrollbar-thumb-gray-200"
+            className="min-h-0 flex-1 max-h-60 overflow-y-auto divide-y divide-gray-50 scrollbar-thin scrollbar-thumb-gray-200"
           >
             {filteredIngredients.length > 0 ? (
               filteredIngredients.map((ing, idx) => {
@@ -307,11 +347,12 @@ const SearchableIngredientSelect = ({
             )}
           </div>
 
-          <div className="px-3 py-2 bg-gray-50 border-t border-gray-100 flex items-center justify-between text-xs text-gray-500">
+          <div className="shrink-0 px-3 py-2 bg-gray-50 border-t border-gray-100 flex items-center justify-between text-xs text-gray-500">
             <span>{filteredIngredients.length} ingredients</span>
             <span className="text-gray-400">Use ↑↓ and Enter to select</span>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

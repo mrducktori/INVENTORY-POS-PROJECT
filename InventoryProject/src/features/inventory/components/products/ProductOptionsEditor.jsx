@@ -94,6 +94,7 @@ const ProductOptionsEditor = ({
   onAddAddOn,
   onRemoveAddOn,
   onSetBaseSize,
+  onMoveSize,
   hideSizes = false
 }) => {
   const [newSize, setNewSize] = useState({
@@ -201,6 +202,22 @@ const ProductOptionsEditor = ({
                       </div>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
+                      {typeof onMoveSize === 'function' && sizes.length > 1 && (
+                        <div className="flex flex-col">
+                          {[[-1, '▲', 'up'], [1, '▼', 'down']].map(([dir, glyph, label]) => (
+                            <button
+                              key={label}
+                              type="button"
+                              disabled={idx + dir < 0 || idx + dir >= sizes.length}
+                              onClick={() => { setEditingSizeIdx(null); onMoveSize(idx, dir); }}
+                              className="px-1.5 text-[10px] leading-4 text-gray-600 hover:text-gray-900 disabled:opacity-25 disabled:cursor-default bg-transparent border-none cursor-pointer"
+                              aria-label={`Move size ${sz.name} ${label}`}
+                            >
+                              {glyph}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                       {typeof onSetBaseSize === 'function' && !(sz.is_base || (!hasBase && idx === 0)) && (
                         <button
                           type="button"
