@@ -17,7 +17,7 @@ router.put("/suppliers/:id/archive", requireAuth, requireRole("Owner", "Admin", 
 router.put("/suppliers/:id/restore", requireAuth, requireRole("Owner", "Admin", "Custom"), requireFeature("ManageSuppliers"), requirePermission("ManageSuppliers"), purchasingController.restoreSupplier);
 router.delete("/suppliers/:id", requireAuth, requireRole("Admin", "Owner"), requireFeature("ManageSuppliers"), purchasingController.deleteSupplier);
 
-router.get("/", requireAuth, requireCafeRole, requirePoFeature, purchasingController.getPurchaseOrders);
+router.get("/", requireAuth, requireCafeRole, requirePoFeature, requirePermission("PurchaseOrders", "Dashboard", "Forecasting"), purchasingController.getPurchaseOrders);
 router.post("/", requireAuth, requireCafeRole, requirePoFeature, requirePermission("PurchaseOrders", "Forecasting"), purchasingController.createPurchaseOrder);
 router.put("/:id/status", requireAuth, requireCafeRole, requirePoFeature, requirePermission("PurchaseOrders"), purchasingController.updatePurchaseOrderStatus);
 router.patch("/:id/status", requireAuth, requireCafeRole, requirePoFeature, requirePermission("PurchaseOrders"), purchasingController.updatePurchaseOrderStatus);

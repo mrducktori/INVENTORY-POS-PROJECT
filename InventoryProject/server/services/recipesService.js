@@ -340,10 +340,8 @@ export const updateRecipe = async (id, { quantity_used, recipe_unit, size_name, 
     if (current) await assertRecipeUnitCompatible(current.ingredient_id, recipe_unit);
   }
 
-  const baseUpdate = {
-    quantity_used: validatedQty,
-    recipe_unit: recipe_unit ? recipe_unit.toUpperCase() : null
-  };
+  const baseUpdate = { quantity_used: validatedQty };
+  if (recipe_unit !== undefined) baseUpdate.recipe_unit = recipe_unit ? recipe_unit.toUpperCase() : null;
 
   let data;
   if (hasNativeRecipeSizeCols !== false && validatedOverrides) {

@@ -474,7 +474,7 @@ const sameStatutory = (a, b) => JSON.stringify(legalFields(a)) === JSON.stringif
 
 const verifyOwnPassword = async (userId, password) => {
   if (!password) {
-    throw Object.assign(createHttpError(400, "Re-enter your password to change the Senior/PWD discounts."), { code: "CONFIRM_PASSWORD_REQUIRED" });
+    throw Object.assign(createHttpError(400, "Re-enter your password to confirm this change."), { code: "CONFIRM_PASSWORD_REQUIRED" });
   }
   const { data, error } = await supabase.from("users").select("password_hash").eq("id", userId).maybeSingle();
   if (error) throw error;
@@ -1288,7 +1288,8 @@ export const getManagerPinStatus = async () => {
   };
 };
 
-export const setManagerPin = async ({ targetUserId, pin, actingUser }) => {
+export const setManagerPin = async ({ targetUserId, pin, actingUser, confirmPassword }) => {
+  await verifyOwnPassword(actingUser?.id, confirmPassword);
   const pinStr = String(pin ?? "").trim();
   if (!/^\d{6,8}$/.test(pinStr)) {
     throw createHttpError(400, "Manager PIN must be 6 to 8 numeric digits.");

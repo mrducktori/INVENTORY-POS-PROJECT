@@ -31,6 +31,7 @@ const AccountManager = ({ subTab = null, onSubTabChange = null }) => {
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [confirmAction, setConfirmAction] = useState(null); // 'save' | 'status' | 'delete'
   const [statusTarget, setStatusTarget] = useState(null);
+  const [pinTarget, setPinTarget] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [countdown, setCountdown] = useState(0);
   // Re-entering your own password before create/edit/activate/delete stops someone who finds
@@ -274,12 +275,23 @@ const AccountManager = ({ subTab = null, onSubTabChange = null }) => {
       flash('error', 'Manager PIN must be 6 to 8 numeric digits.');
       return;
     }
+    setPinTarget({ user: targetUser, pin: cleanPin });
+    setConfirmAction('pin');
+    setConfirmPassword('');
+    setConfirmPasswordError('');
+    setShowConfirmModal(true);
+  };
+
+  const executeSaveManagerPin = async () => {
+    const { user: targetUser, pin } = pinTarget;
     try {
-      setSavingPinId(targetUser.id);
-      await setManagerPin({ targetUserId: targetUser.id, pin: cleanPin });
-      setPinInputs((prev) => ({ ...prev, [targetUser.id]: '' }));
-      flash('success', `Manager approval PIN updated for ${targetUser.name}.`);
-      await fetchPinStatus();
+      await runConfirmedAction(async () => {
+        setSavingPinId(targetUser.id);
+        await setManagerPin({ targetUserId: targetUser.id, pin, confirm_password: confirmPassword });
+        setPinInputs((prev) => ({ ...prev, [targetUser.id]: '' }));
+        flash('success', `Manager approval PIN updated for ${targetUser.name}.`);
+        await fetchPinStatus();
+      }, () => setPinTarget(null));
     } catch (err) {
       flash('error', err.message || 'Failed to update Manager PIN.');
     } finally {
@@ -631,6 +643,8 @@ const AccountManager = ({ subTab = null, onSubTabChange = null }) => {
                 <p className="m-0 text-sm text-zinc-500 mb-8">
                   {confirmAction === 'save'
                     ? `${editingUserId ? 'Save changes to this' : 'Create this'} account?`
+                    : confirmAction === 'pin'
+                    ? `Set the Manager PIN for ${pinTarget?.user?.name}?`
                     : `${statusTarget?.currentStatus === 'ACTIVE' ? 'Archive and deactivate' : 'Restore'} this account?`}
                 </p>
                 <div className="flex gap-3 w-full">
@@ -648,7 +662,7 @@ const AccountManager = ({ subTab = null, onSubTabChange = null }) => {
                     type="button"
                     disabled={!confirmPassword || confirming}
                     className="flex-1 px-4 py-2.5 bg-zinc-900 text-white rounded-lg text-xs font-bold uppercase tracking-wider hover:bg-black disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                    onClick={confirmAction === 'save' ? executeSaveUser : executeToggleStatus}
+                    onClick={confirmAction === 'save' ? executeSaveUser : confirmAction === 'pin' ? executeSaveManagerPin : executeToggleStatus}
                   >
                     {confirming ? 'Checking...' : 'Proceed'}
                   </button>

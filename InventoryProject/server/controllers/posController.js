@@ -322,11 +322,12 @@ export const setManagerPin = async (req, res) => {
     const result = await posOperationsService.setManagerPin({
       targetUserId: req.body?.target_user_id || req.body?.targetUserId || req.user.id,
       pin: req.body?.pin,
+      confirmPassword: req.body?.confirm_password,
       actingUser: req.user
     });
     res.json(result);
   } catch (err) {
-    res.status(err.status || 500).json({ error: err.message });
+    res.status(err.status || 500).json({ error: err.message, code: err.code });
   }
 };
 
