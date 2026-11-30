@@ -1,11 +1,12 @@
 Figure 5.1  Login Flowchart  ->  Figure_5.1_login.png
 Figure 5.2a  Staff Flowchart - POS Terminal (Select Function)  ->  Figure_5.2a_staff_pos_select.png
-Figure 5.2b  Staff Flowchart - POS Terminal (Order Taking)  ->  Figure_5.2b_staff_pos_order.png
-Figure 5.2c  Staff Flowchart - POS Terminal (Ongoing Orders)  ->  Figure_5.2c_staff_pos_ongoing.png
-Figure 5.2d  Staff Flowchart - POS Terminal (Payment)  ->  Figure_5.2d_staff_pos_payment.png
-Figure 5.2e  Staff Flowchart - POS Terminal (Void Sales)  ->  Figure_5.2e_staff_pos_void.png
-Figure 5.2f  Staff Flowchart - POS Terminal (Order Queue)  ->  Figure_5.2f_staff_pos_queue.png
-Figure 5.2g  Staff Flowchart - POS Terminal (Report Wastage)  ->  Figure_5.2g_staff_pos_wastage.png
+Figure 5.2b  Staff Flowchart - POS Terminal (Order Taking: Select Products)  ->  Figure_5.2b_staff_pos_order.png
+Figure 5.2c  Staff Flowchart - POS Terminal (Order Taking: Cart and Create Order)  ->  Figure_5.2c_staff_pos_cart.png
+Figure 5.2d  Staff Flowchart - POS Terminal (Ongoing Orders)  ->  Figure_5.2d_staff_pos_ongoing.png
+Figure 5.2e  Staff Flowchart - POS Terminal (Payment)  ->  Figure_5.2e_staff_pos_payment.png
+Figure 5.2f  Staff Flowchart - POS Terminal (Void Sales)  ->  Figure_5.2f_staff_pos_void.png
+Figure 5.2g  Staff Flowchart - POS Terminal (Order Queue)  ->  Figure_5.2g_staff_pos_queue.png
+Figure 5.2h  Staff Flowchart - POS Terminal (Report Wastage)  ->  Figure_5.2h_staff_pos_wastage.png
 Figure 5.3  Staff Flowchart - Product Management  ->  Figure_5.3_staff_product_mgmt.png
 Figure 5.4  Staff Flowchart - Inventory Control  ->  Figure_5.4_staff_inventory.png
 Figure 5.5a  Admin Flowchart - Product Management (Select Function)  ->  Figure_5.5a_admin_products_list.png

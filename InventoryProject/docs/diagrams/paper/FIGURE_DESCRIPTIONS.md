@@ -55,12 +55,13 @@ Redrawn from the paper's Figures 5.1 to 5.9 (same figure names and wording), wit
 |---|---|---|
 | 5.1 | Login Flowchart | Shows how users open the login page, enter their credentials, are locked out for 5 minutes after 3 failed attempts, and are sent to the dashboard for their role (Admin/Owner, Staff, Supplier, or Custom role). |
 | 5.2a | Staff Flowchart – POS Terminal (Select Function) | Shows the POS terminal functions: Point of Sale, Ongoing Orders, Order Queue, Void Sales, and Report Wastage. |
-| 5.2b | Staff Flowchart – POS Terminal (Order Taking) | Shows how staff view product information, choose the cup size, lid and straw options, add-ons, and quantity, check stock, build the transaction cart, select the order type (dine-in, take-out, or delivery), and create the order. |
-| 5.2c | Staff Flowchart – POS Terminal (Ongoing Orders) | Shows how held orders are edited, paid, or cancelled. |
-| 5.2d | Staff Flowchart – POS Terminal (Payment) | Shows discounts and promos (Senior/PWD with name, ID number, and ID photo validation), cash, GCash (with receipt scanning), or split payment, confirmation, queue ticket, and receipt. |
-| 5.2e | Staff Flowchart – POS Terminal (Void Sales) | Shows how a completed paid sale is voided with Owner/Admin authorization, and how voided ingredients go to the wastage log. |
-| 5.2f | Staff Flowchart – POS Terminal (Order Queue) | Shows how Barista and Kitchen tickets move from pending to preparing, ready, and served. |
-| 5.2g | Staff Flowchart – POS Terminal (Report Wastage) | Shows how wasted ingredients are recorded and deducted from stock. |
+| 5.2b | Staff Flowchart – POS Terminal (Order Taking: Select Products) | Shows how staff view product information and ingredients, choose the cup size, lid and straw options, add-ons, and quantity, check stock, and add the item to the transaction. |
+| 5.2c | Staff Flowchart – POS Terminal (Order Taking: Cart and Create Order) | Shows the transaction cart, the order type (dine-in, take-out, or delivery), reviewing the total amount due, and creating the order. |
+| 5.2d | Staff Flowchart – POS Terminal (Ongoing Orders) | Shows how held orders are edited, paid, or cancelled. |
+| 5.2e | Staff Flowchart – POS Terminal (Payment) | Shows discounts and promos (Senior/PWD with name, ID number, and ID photo validation), cash, GCash (with receipt scanning), or split payment, confirmation, queue ticket, and receipt. |
+| 5.2f | Staff Flowchart – POS Terminal (Void Sales) | Shows how a completed paid sale is voided with Owner/Admin authorization, and how voided ingredients go to the wastage log. |
+| 5.2g | Staff Flowchart – POS Terminal (Order Queue) | Shows how Barista and Kitchen tickets move from pending to preparing, ready, and served. |
+| 5.2h | Staff Flowchart – POS Terminal (Report Wastage) | Shows how wasted ingredients are recorded and deducted from stock. |
 | 5.3 | Staff Flowchart – Product Management | Shows how staff view products and recipes and send requests to add or modify a product. |
 | 5.4 | Staff Flowchart – Inventory Control | Shows how staff check raw material and product stock, low-stock and expiry alerts, and go to stock received. |
 | 5.5a | Admin Flowchart – Product Management (Select Function) | Shows the products list and the manage products actions. |
@@ -83,7 +84,7 @@ Redrawn from the paper's Figures 5.1 to 5.9 (same figure names and wording), wit
 
 Figures 5.10a and 5.10b are new, because the paper had no Supplier flowchart.
 
-**Connector circles:** a circle with a letter marks where a flow leaves one figure and where it enters another. The same letter appears in both figures. A = 5.2a to 5.2b, B = 5.2a to 5.2c, C = 5.2a to 5.2f, D = 5.2a to 5.2e, E = 5.2a to 5.2g, F = 5.2b to 5.2c, G = 5.2c to 5.2b, H = 5.2c to 5.2d, I = 5.4 to 5.6e, J = 5.5a to 5.5b, K = 5.5a to 5.5c, L = 5.5a to 5.5d, M = 5.6d to 5.6e, N = 5.7b to 5.6d, O = 5.6d to 5.10a, Q = 5.10a to 5.6e.
+**Connector circles:** a circle with a letter marks where a flow leaves one figure and where it enters another. The same letter appears in both figures. A = 5.2a to 5.2b, B = 5.2a to 5.2d, C = 5.2a to 5.2g, D = 5.2a to 5.2f, E = 5.2a to 5.2h, R = 5.2b to 5.2c, T = 5.2c to 5.2b (add another product), F = 5.2c to 5.2d, G = 5.2d to 5.2c (edit order), H = 5.2d to 5.2e, I = 5.4 to 5.6e, J = 5.5a to 5.5b, K = 5.5a to 5.5c, L = 5.5a to 5.5d, M = 5.6d to 5.6e, N = 5.7b to 5.6d, O = 5.6d to 5.10a, Q = 5.10a to 5.6e.
 
 ## To verify before submitting
 - The single-session rule in 5.1 (code stores `current_session_id`, logic not read).
