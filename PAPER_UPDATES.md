@@ -53,37 +53,58 @@ Keep Connectivity and Walk-In Transactions Only as they are. Add:
 
 ---
 
-## 3. Requirements Documentation (pp. 37–40)
+## 3. Requirements Documentation (pp. 37–40): renumbered
 
-Edit existing:
-- **REQ002 / REQ036:** "...role-based access for Staff, Admin, Owner, Supplier, and Custom-permission accounts."
-- **REQ010:** "...process payments using the payment methods enabled by the Owner (Cash and GCash by default)."
-- **REQ024:** "...export reports in CSV format (Excel-compatible) and print them."
+Total is REQ063. Changes against the paper:
+- **Edited:** REQ002, REQ010 (now has its subject), REQ024, and the RBAC security line (old REQ036, now REQ047).
+- **New:** REQ028–038 (functional sections 1.4–1.6) and REQ050–051 (security).
+- **Renumbered:** old REQ028–038 became REQ039–049 (+11). Old REQ039–050 became REQ052–063 (+13). REQ001–027 are unchanged.
 
-Add (new numbers continue after REQ050, or renumber if you prefer):
+Update any other place that cites REQ numbers (test tables, traceability).
+
+**1.1 Log in and Access Control**
+- REQ001. The system shall allow users to log in using a registered username and password.
+- REQ002. The system shall provide role-based access for Staff, Admin, Owner, Supplier, and Custom-permission accounts.
+- REQ003. The system shall restrict access to modules and features based on the assigned user role.
+
+**1.2 Staff Functions: REQ004–REQ016.** Same as the paper, except:
+- REQ010. The staff shall be able to process payments using the payment methods enabled by the Owner (Cash and GCash by default).
+
+**1.3 Admin/Owner Functions: REQ017–REQ027.** Same as the paper, except:
+- REQ024. The Admin/Owner shall be able to export reports in CSV format (Excel-compatible) and print them.
 
 **1.4 Purchasing and Supplier Portal**
-- REQ051. The Admin/Owner shall be able to create purchase orders and monitor their status.
-- REQ052. The Admin/Owner shall be able to record the receiving of deliveries against purchase orders.
-- REQ053. The supplier shall be able to log in, view purchase orders, confirm availability, and propose delivery changes.
-- REQ054. The supplier shall be able to manage the items and prices in their own catalog.
+- REQ028. The Admin/Owner shall be able to create purchase orders and monitor their status.
+- REQ029. The Admin/Owner shall be able to record the receiving of deliveries against purchase orders.
+- REQ030. The supplier shall be able to log in, view purchase orders, confirm availability, and propose delivery changes.
+- REQ031. The supplier shall be able to manage the items and prices in their own catalog.
 
 **1.5 POS Operations**
-- REQ055. The system shall apply Senior Citizen, PWD, and configured discounts and promotions, and require ID details where applicable.
-- REQ056. The system shall allow an authorized Owner/Admin to void a completed sale and move its ingredients to the wastage log.
-- REQ057. The system shall route orders to the Barista or Kitchen queue.
-- REQ058. The Owner shall be able to enable or disable payment methods.
+- REQ032. The system shall apply Senior Citizen, PWD, and configured discounts and promotions, and require ID details where applicable.
+- REQ033. The system shall allow an authorized Owner/Admin to void a completed sale and move its ingredients to the wastage log.
+- REQ034. The system shall route orders to the Barista or Kitchen queue.
+- REQ035. The Owner shall be able to enable or disable payment methods.
 
-**1.6 Forecasting and Content Management**
-- REQ059. The system shall generate demand forecasts and reorder recommendations from historical sales.
-- REQ060. The Admin/Owner shall be able to update the landing page content, promotions, and menu without changing source code.
-- REQ061. The Owner shall be able to enable or disable system features and hide them from specific roles.
+**1.6 Forecasting, Content Management, and System Configuration**
+- REQ036. The system shall generate demand forecasts and reorder recommendations from historical sales.
+- REQ037. The Admin/Owner shall be able to update the landing page content, promotions, and menu without changing source code.
+- REQ038. The Owner shall be able to enable or disable system features and hide them from specific roles.
 
-**2.3 Security: add**
-- REQ062. The system shall lock an account after repeated failed log-ins and allow one active session per user.
-- REQ063. The system shall end sessions after 2 hours of inactivity.
+**2.1 Usability:** REQ039–042 (old 028–031)
+**2.2 Accessibility:** REQ043–045 (old 032–034)
 
----
+**2.3 Security**
+- REQ046. The system shall require authentication before granting access to the system. (old 035)
+- REQ047. The system shall implement role-based access control for Staff, Admin, Owner, Supplier, and Custom-permission accounts. (old 036, edited)
+- REQ048. The system shall restrict unauthorized users from accessing sensitive records and modules. (old 037)
+- REQ049. The system shall securely store user credentials and transaction records in the database. (old 038)
+- REQ050. The system shall lock an account after repeated failed log-in attempts and allow only one active session per user. (new)
+- REQ051. The system shall end sessions after 2 hours of inactivity. (new)
+
+**2.4 Performance:** REQ052–055 (old 039–042)
+**2.5 Reliability:** REQ056–059 (old 043–046)
+**2.6 Maintainability:** REQ060–062 (old 047–049)
+**2.7 Language:** REQ063 (old 050)
 
 ## 4. Technical Background: Table 1.0 changes
 - Google Gemini API row, Purpose: "Generates demand forecast adjustments from historical sales data, and reads GCash receipts and supplier delivery documents."
