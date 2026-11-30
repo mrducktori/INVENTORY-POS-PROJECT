@@ -101,7 +101,15 @@ app.options(/.*/, cors(corsOptions));
 
 // Security headers with cross-origin support for APIs
 app.use(helmet({
-  crossOriginResourcePolicy: { policy: "cross-origin" }
+  crossOriginResourcePolicy: { policy: "cross-origin" },
+  // Only matters when Express serves dist/. CMS/product images come from Supabase Storage (or any https URL the owner pastes).
+  contentSecurityPolicy: {
+    directives: {
+      "img-src": ["'self'", "data:", "blob:", "https:"],
+      "style-src": ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+      "font-src": ["'self'", "https://fonts.gstatic.com", "data:"]
+    }
+  }
 }));
 
 // Base64 image upload routes need a larger body limit; already-parsed bodies are skipped by
