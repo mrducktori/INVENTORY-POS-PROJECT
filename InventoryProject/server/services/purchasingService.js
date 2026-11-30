@@ -1587,7 +1587,7 @@ export const addSupplierCatalogItemForUser = async (user, body = {}) => {
     throw err;
   }
 
-  let targetIngredient = null;
+  let targetIngredient;
   let isNewMaterial = false;
 
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

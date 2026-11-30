@@ -44,3 +44,4 @@ InventoryProject/docs/database/*
 !InventoryProject/docs/database/phase6_daily_sales_forecasting.sql
 
 scratch/test_gemini.js
+.playwright-mcp/

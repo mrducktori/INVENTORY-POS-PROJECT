@@ -36,9 +36,9 @@ router.put("/my-orders/:id/item-responses", requireAuth, requireRole('Supplier')
 // Suppliers encode batch expiration dates prior to dispatch
 router.put("/my-orders/:id/item-expiries", requireAuth, requireRole('Supplier'), requirePoFeature, purchasingController.saveSupplierItemExpiries);
 // Suppliers can view and manage their own catalog pricing and offered items
-router.get("/my-catalog", requireAuth, requireRole('Supplier'), purchasingController.getSupplierOwnCatalog);
-router.put("/my-catalog/prices", requireAuth, requireRole('Supplier'), purchasingController.updateSupplierOwnCatalog);
-router.post("/my-catalog/items", requireAuth, requireRole('Supplier'), purchasingController.addSupplierCatalogItem);
-router.delete("/my-catalog/items/:ingredientId", requireAuth, requireRole('Supplier'), purchasingController.removeSupplierCatalogItem);
+router.get("/my-catalog", requireAuth, requireRole('Supplier'), requirePoFeature, purchasingController.getSupplierOwnCatalog);
+router.put("/my-catalog/prices", requireAuth, requireRole('Supplier'), requirePoFeature, purchasingController.updateSupplierOwnCatalog);
+router.post("/my-catalog/items", requireAuth, requireRole('Supplier'), requirePoFeature, purchasingController.addSupplierCatalogItem);
+router.delete("/my-catalog/items/:ingredientId", requireAuth, requireRole('Supplier'), requirePoFeature, purchasingController.removeSupplierCatalogItem);
 
 export default router;
