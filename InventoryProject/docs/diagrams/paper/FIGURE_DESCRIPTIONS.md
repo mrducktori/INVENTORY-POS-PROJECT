@@ -83,6 +83,8 @@ Redrawn from the paper's Figures 5.1 to 5.9 (same figure names and wording), wit
 
 Figures 5.10a and 5.10b are new, because the paper had no Supplier flowchart.
 
+**Connector circles:** a circle with a letter marks where a flow leaves one figure and where it enters another. The same letter appears in both figures. A = 5.2a to 5.2b, B = 5.2a to 5.2c, C = 5.2a to 5.2f, D = 5.2a to 5.2e, E = 5.2a to 5.2g, F = 5.2b to 5.2c, G = 5.2c to 5.2b, H = 5.2c to 5.2d, I = 5.4 to 5.6e, J = 5.5a to 5.5b, K = 5.5a to 5.5c, L = 5.5a to 5.5d, M = 5.6d to 5.6e, N = 5.7b to 5.6d, O = 5.6d to 5.10a, Q = 5.10a to 5.6e.
+
 ## To verify before submitting
 - The single-session rule in 5.1 (code stores `current_session_id`, logic not read).
 - The restock-or-wastage choice in 5.5. The code has both policies (`sale_voids.restock_policy`), but the changelog also says voided ingredients go to wastage automatically.
