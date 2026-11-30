@@ -41,7 +41,7 @@ const STORE_KEY = "disabled_features_store"; // also listed in INTERNAL_CMS_KEYS
 const CACHE_MS = 10 * 1000;
 // Roles whose sidebar the owner can hide features from (Supplier has its own portal).
 export const HIDEABLE_ROLES = ["Owner", "Admin", "Staff", "Custom"];
-// Never switchable off or hideable, even though the owner may hide others from Admin/Staff.
+// Never switchable off or hideable (not even for the Owner), so the Owner can always reach this page to undo a hide.
 const PROTECTED_KEYS = ["FeatureSwitches", "Dashboard", "Accounts"];
 const VALID_KEYS = [...SWITCHABLE_FEATURES, ...Object.keys(SUB_FEATURES)];
 let cache = null;
@@ -95,7 +95,6 @@ export const setFeatureConfig = async ({ disabled, hidden } = {}) => {
     if (!hidden || typeof hidden !== "object" || Array.isArray(hidden)) throw bad("Invalid hidden map.");
     for (const r of Object.keys(hidden)) {
       if (!HIDEABLE_ROLES.includes(r)) throw bad(`Unknown role: ${r}`);
-      if (r === "Owner" && hidden[r]?.length) throw bad("Features cannot be hidden from the Owner.");
     }
     nextHidden = emptyHidden();
     for (const r of HIDEABLE_ROLES) if (hidden[r] !== undefined) nextHidden[r] = cleanKeys(hidden[r], "hidden");

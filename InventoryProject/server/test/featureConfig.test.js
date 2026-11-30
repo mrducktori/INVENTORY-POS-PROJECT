@@ -42,13 +42,19 @@ test("new format round trip, dedupes, keeps hidden on bare disabled", async () =
   assert.deepEqual(again.hidden.Staff, ["Reports"]);
 });
 
-test("validation rejects unknown key, unknown role, Owner hide, protected keys", async () => {
+test("validation rejects unknown key, unknown role, protected keys (also for the Owner)", async () => {
   await rejects(setFeatureConfig({ disabled: ["Nope"] }), 400);
   await rejects(setFeatureConfig({ disabled: [], hidden: { Staff: ["Nope"] } }), 400);
   await rejects(setFeatureConfig({ disabled: [], hidden: { Janitor: [] } }), 400);
-  await rejects(setFeatureConfig({ disabled: [], hidden: { Owner: ["Reports"] } }), 400);
+  await rejects(setFeatureConfig({ disabled: [], hidden: { Owner: ["FeatureSwitches"] } }), 400);
   await rejects(setFeatureConfig({ disabled: ["Dashboard"] }), 400);
   await rejects(setFeatureConfig({ disabled: [], hidden: { Staff: ["FeatureSwitches"] } }), 400);
+});
+
+test("the Owner can hide features from themselves", async () => {
+  const cfg = await setFeatureConfig({ disabled: [], hidden: { Owner: ["Reports"] } });
+  assert.deepEqual(cfg.hidden.Owner, ["Reports"]);
+  await setFeatureConfig({ disabled: [], hidden: {} });
 });
 
 test("corrupt stored value fails closed", async () => {

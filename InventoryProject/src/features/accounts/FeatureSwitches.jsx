@@ -2,8 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { getFeatureSwitches, saveFeatureSwitches } from '../../api/featuresApi';
 import { PERMISSION_GROUPS } from '../../utils/permissions';
 
-const HIDE_ROLES = ['Admin', 'Staff', 'Custom'];
-const EMPTY_HIDDEN = { Admin: [], Staff: [], Custom: [] };
+const HIDE_ROLES = ['Owner', 'Admin', 'Staff', 'Custom'];
+const EMPTY_HIDDEN = { Owner: [], Admin: [], Staff: [], Custom: [] };
 const subLabel = (key) => key.split('.')[1].replace(/([a-z])([A-Z])/g, '$1 $2');
 const sameSet = (a, b) => a.length === b.length && a.every((k) => b.includes(k));
 
@@ -120,7 +120,7 @@ const FeatureSwitches = () => {
         </p>
         <p className="m-0">
           <strong className="text-zinc-700">Hide</strong> only removes a feature from menus and pages for the roles you
-          tick. It is <em>not</em> a security lock: the server does not block hidden features.
+          tick, and that includes you (Owner). It is <em>not</em> a security lock: the server does not block hidden features. Feature Switches itself can never be hidden, so you can always undo a hide.
         </p>
       </div>
 
