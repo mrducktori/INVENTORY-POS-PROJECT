@@ -112,3 +112,65 @@ test("withEwalletLock runs e-wallet checkouts one at a time and lets cash throug
   await Promise.all([ops.withEwalletLock({ payment_method: "CASH" }, job("c")), ops.withEwalletLock({ payment_method: "CASH" }, job("d"))]);
   assert.deepEqual(order, ["c:start", "d:start", "c:end", "d:end"]);
 });
+
+const SAMPLE_PROOF = "1733000000000_123e4567-e89b-12d3-a456-426614174000.png";
+
+test("proof_mode normalization: forces CASH to REFERENCE, validates unknown modes cleanly", () => {
+  const s = ops.normalizePosSettings({
+    payment_methods: [
+      { id: "CASH", proof_mode: "PHOTO" },
+      { id: "GCASH", proof_mode: "BOTH" },
+      { id: "MAYA", proof_mode: "PAYMONGO", enabled: true }
+    ]
+  });
+  const by = Object.fromEntries(s.payment_methods.map((m) => [m.id, m]));
+  assert.equal(by.CASH.proof_mode, "REFERENCE");
+  assert.equal(by.CASH.requires_reference, false);
+  assert.equal(by.GCASH.proof_mode, "BOTH");
+  assert.equal(by.GCASH.requires_reference, true);
+  assert.equal(by.MAYA.proof_mode, "PAYMONGO");
+  assert.equal(by.MAYA.requires_reference, false);
+  assert.throws(
+    () => ops.normalizePosSettings({ payment_methods: [{ id: "GCASH", proof_mode: "BOGUS" }] }, { strict: true }),
+    { status: 400 }
+  );
+});
+
+test("proof_mode validation: PHOTO, BOTH, EITHER, PAYMONGO, invalid paths, and split legs", () => {
+  const photoCfg = withMethods({ GCASH: { proof_mode: "PHOTO" } });
+  assert.throws(() => pay({ payment_method: "GCASH", transaction_reference: "0012345678901" }, photoCfg), { status: 400 });
+  assert.throws(() => pay({ payment_method: "GCASH", payment_proof_path: "../bad.png" }, photoCfg), { status: 400 });
+  const photoOk = pay({ payment_method: "GCASH", payment_proof_path: SAMPLE_PROOF }, photoCfg);
+  assert.equal(photoOk.payments[0].proof_path, SAMPLE_PROOF);
+  assert.equal(photoOk.payments[0].reference_number, null);
+
+  const bothCfg = withMethods({ GCASH: { proof_mode: "BOTH" } });
+  assert.throws(() => pay({ payment_method: "GCASH", transaction_reference: "0012345678901" }, bothCfg), { status: 400 });
+  assert.throws(() => pay({ payment_method: "GCASH", payment_proof_path: SAMPLE_PROOF }, bothCfg), { status: 400 });
+  const bothOk = pay({ payment_method: "GCASH", transaction_reference: "0012345678901", payment_proof_path: SAMPLE_PROOF }, bothCfg);
+  assert.equal(bothOk.payments[0].reference_number, "0012345678901");
+  assert.equal(bothOk.payments[0].proof_path, SAMPLE_PROOF);
+
+  const eitherCfg = withMethods({ GCASH: { proof_mode: "EITHER" }, MAYA: { enabled: true, proof_mode: "PAYMONGO" } });
+  assert.throws(() => pay({ payment_method: "GCASH" }, eitherCfg), { status: 400 });
+  assert.throws(() => pay({ payment_method: "GCASH", transaction_reference: "123" }, eitherCfg), { status: 400 });
+  assert.equal(pay({ payment_method: "GCASH", payment_proof_path: SAMPLE_PROOF }, eitherCfg).payments[0].proof_path, SAMPLE_PROOF);
+  assert.equal(pay({ payment_method: "GCASH", transaction_reference: "0012345678901" }, eitherCfg).payments[0].reference_number, "0012345678901");
+  assert.equal(pay({ payment_method: "MAYA" }, eitherCfg).payments[0].method, "MAYA");
+
+  const splitRes = pay({
+    payment_method: "SPLIT",
+    payments: [
+      { method: "CASH", amount: 50 },
+      { method: "GCASH", amount: 100, proof_path: SAMPLE_PROOF }
+    ]
+  }, eitherCfg);
+  assert.equal(splitRes.payments[1].proof_path, SAMPLE_PROOF);
+  assert.equal(splitRes.payments[0].proof_path, null);
+});
+
+test("hashCheckoutPayload changes when payment proof path changes", () => {
+  const h1 = ops.hashCheckoutPayload({ payment_method: "GCASH", payment_proof_path: SAMPLE_PROOF });
+  const h2 = ops.hashCheckoutPayload({ payment_method: "GCASH", payment_proof_path: "" });
+  assert.notEqual(h1, h2);
+});

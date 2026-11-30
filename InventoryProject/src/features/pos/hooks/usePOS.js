@@ -1051,6 +1051,15 @@ export const usePOS = () => {
     const resolvedOrderType = paymentOrder.order_type || orderType || "DINE_IN";
     const resolvedDiscountType = paymentData.discountType || paymentOrder.discountType || "NONE";
 
+    const cleanServerPayments = Array.isArray(paymentData.payments)
+      ? paymentData.payments.map(({ method: legMethod, amount: legAmount, reference_number: legRef, proof_path: legProof }) => ({
+          method: legMethod,
+          amount: legAmount,
+          reference_number: legRef || null,
+          proof_path: legProof || null
+        }))
+      : null;
+
     const saleData = {
       cart: paymentOrder.items,
       total: finalTotal,
@@ -1069,7 +1078,8 @@ export const usePOS = () => {
       amount_received: paymentData.amountReceived || 0,
       change_amount: paymentData.change || 0,
       transaction_reference: paymentData.reference || "",
-      payments: Array.isArray(paymentData.payments) ? paymentData.payments : null,
+      payment_proof_path: paymentData.paymentProofPath || "",
+      payments: cleanServerPayments,
       idempotency_key: paymentData.idempotencyKey || null,
       notes: discountLabel ? `Discount: ${discountLabel}` : ""
     };
@@ -1117,7 +1127,31 @@ export const usePOS = () => {
       total_amount:
         createdSale.total_amount !== undefined ? Number(createdSale.total_amount) : finalTotal,
       payment_method: createdSale.payment_method || paymentData.method,
-      payments: createdSale.payments || paymentData.payments || null,
+      payments: (() => {
+        if (Array.isArray(createdSale.payments) && createdSale.payments.length > 0) {
+          return createdSale.payments.map((leg, idx) => {
+            const clientPreview = Array.isArray(paymentData.payments)
+              ? paymentData.payments[idx]?.proof_preview
+              : idx === 0
+                ? paymentData.paymentProofPreview
+                : '';
+            return { ...leg, proof_url: leg.proof_url || clientPreview || null };
+          });
+        }
+        if (Array.isArray(paymentData.payments)) {
+          return paymentData.payments.map((leg) => ({ ...leg, proof_url: leg.proof_url || leg.proof_preview || null }));
+        }
+        if (paymentData.paymentProofPreview || paymentData.paymentProofPath) {
+          return [{
+            method: paymentData.method,
+            amount: finalTotal,
+            reference_number: paymentData.reference || null,
+            proof_path: paymentData.paymentProofPath || null,
+            proof_url: paymentData.paymentProofPreview || null
+          }];
+        }
+        return null;
+      })(),
       amount_received:
         createdSale.amount_received !== undefined
           ? Number(createdSale.amount_received)

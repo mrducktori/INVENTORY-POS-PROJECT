@@ -253,12 +253,24 @@ const SalesReceiptModal = ({ saleId, initialReceipt = null, onClose }) => {
               {splitPayments.length > 0 && (
                 <div className="pl-3 border-l-2 border-zinc-200 space-y-0.5 py-0.5 text-[11px] text-zinc-500">
                   {splitPayments.map((leg, i) => (
-                    <div key={i} className="flex justify-between">
-                      <span>
-                        {String(leg.method || '').toUpperCase()}
-                        {leg.reference_number ? ` (${leg.reference_number})` : ''}
+                    <div key={i} className="flex justify-between items-center gap-2">
+                      <span className="flex flex-wrap items-center gap-2">
+                        <span>
+                          {String(leg.method || '').toUpperCase()}
+                          {leg.reference_number ? ` (${leg.reference_number})` : ''}
+                        </span>
+                        {leg.proof_url && (
+                          <a
+                            href={leg.proof_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-semibold text-zinc-800 underline hover:text-black"
+                          >
+                            View Proof
+                          </a>
+                        )}
                       </span>
-                      <span className="font-mono font-semibold text-zinc-700">
+                      <span className="font-mono font-semibold text-zinc-700 shrink-0">
                         ₱{Number(leg.amount || 0).toFixed(2)}
                       </span>
                     </div>

@@ -10,6 +10,7 @@ import { useFocusTrap } from '../../../components/shared/useFocusTrap';
 import {
   resolvePaymentMethods,
   validateReference,
+  validatePaymentProofInput,
   validateBeneficiaryFullName,
   validateBeneficiaryIdNumber
 } from './paymentMethodDefaults';
@@ -134,14 +135,19 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
 
   const [amountReceived, setAmountReceived] = useState('');
   const [reference, setReference] = useState('');
+  const [paymentProofPath, setPaymentProofPath] = useState('');
+  const [paymentProofPreview, setPaymentProofPreview] = useState('');
+  const [uploadingPaymentProof, setUploadingPaymentProof] = useState(false);
+  const [paymentProofNotice, setPaymentProofNotice] = useState('');
   const [ocrScanning, setOcrScanning] = useState(false);
   const [ocrFeedback, setOcrFeedback] = useState(null);
   const [legOcrScanningIdx, setLegOcrScanningIdx] = useState(null);
   const [legOcrFeedback, setLegOcrFeedback] = useState({});
+  const [legProofUploadingIdx, setLegProofUploadingIdx] = useState(null);
 
   const [splitLegs, setSplitLegs] = useState([
-    { method: 'CASH', amount: '', reference_number: '' },
-    { method: 'GCASH', amount: '', reference_number: '' }
+    { method: 'CASH', amount: '', reference_number: '', proof_path: '', proof_preview: '' },
+    { method: 'GCASH', amount: '', reference_number: '', proof_path: '', proof_preview: '' }
   ]);
   const enabledMethods = useMemo(
     () => resolvePaymentMethods(effectiveSettings?.payment_methods).filter((m) => m.enabled),
@@ -282,19 +288,25 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
   );
 
   const handleSelectMethod = (nextMethod) => {
+    if (nextMethod !== method && method !== 'SPLIT' && nextMethod !== 'SPLIT') {
+      setPaymentProofPath('');
+      setPaymentProofPreview('');
+      setPaymentProofNotice('');
+      setOcrFeedback(null);
+    }
     setMethod(nextMethod);
     setError('');
     if (nextMethod === 'SPLIT') {
       // Drop legs that use a method the Owner has since disabled, and respect the leg cap.
       setSplitLegs((prev) =>
-        prev.slice(0, maxLegs).map((leg) => (methodCfg(leg.method) ? leg : { ...leg, method: leg.method === 'CASH' ? 'CASH' : firstNonCash }))
+        prev.slice(0, maxLegs).map((leg) => (methodCfg(leg.method) ? leg : { ...leg, method: leg.method === 'CASH' ? 'CASH' : firstNonCash, proof_path: '', proof_preview: '' }))
       );
     }
   };
 
   const handleAddSplitLeg = () => {
     if (splitLegs.length >= maxLegs) return;
-    setSplitLegs((prev) => [...prev, { method: firstNonCash, amount: '', reference_number: '' }]);
+    setSplitLegs((prev) => [...prev, { method: firstNonCash, amount: '', reference_number: '', proof_path: '', proof_preview: '' }]);
   };
 
   const handleRemoveSplitLeg = (index) => {
@@ -304,7 +316,13 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
 
   const handleSplitLegChange = (index, field, val) => {
     setSplitLegs((prev) =>
-      prev.map((leg, i) => (i === index ? { ...leg, [field]: val } : leg))
+      prev.map((leg, i) => {
+        if (i !== index) return leg;
+        if (field === 'method' && val !== leg.method) {
+          return { ...leg, method: val, reference_number: '', proof_path: '', proof_preview: '' };
+        }
+        return { ...leg, [field]: val };
+      })
     );
   };
 
@@ -339,6 +357,60 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
     }
   };
 
+  const attachUploadedProof = (legIndex, res) => {
+    if (!res?.path) return false;
+    if (legIndex === null) {
+      setPaymentProofPath(res.path);
+      setPaymentProofPreview(res.signedUrl || '');
+      setPaymentProofNotice('Payment proof photo uploaded.');
+    } else {
+      setSplitLegs((prev) =>
+        prev.map((leg, i) => (
+          i === legIndex
+            ? { ...leg, proof_path: res.path, proof_preview: res.signedUrl || '' }
+            : leg
+        ))
+      );
+    }
+    return true;
+  };
+
+  const clearUploadedProof = (legIndex = null) => {
+    if (legIndex === null) {
+      setPaymentProofPath('');
+      setPaymentProofPreview('');
+      setPaymentProofNotice('');
+    } else {
+      setSplitLegs((prev) =>
+        prev.map((leg, i) => (i === legIndex ? { ...leg, proof_path: '', proof_preview: '' } : leg))
+      );
+    }
+  };
+
+  const handleUploadPaymentProof = async (e, legIndex = null) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setError('');
+    if (legIndex === null) {
+      setUploadingPaymentProof(true);
+      setPaymentProofNotice('');
+    } else {
+      setLegProofUploadingIdx(legIndex);
+    }
+    try {
+      const res = await uploadPosProofImage(file);
+      if (!attachUploadedProof(legIndex, res)) {
+        throw new Error('Upload succeeded without a file path.');
+      }
+    } catch (err) {
+      setError(err.message || 'Failed to upload payment proof.');
+    } finally {
+      if (legIndex === null) setUploadingPaymentProof(false);
+      else setLegProofUploadingIdx(null);
+    }
+  };
+
   const handleGcashOcrUpload = async (e, legIndex = null) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -347,34 +419,47 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
     if (legIndex === null) {
       setOcrScanning(true);
       setOcrFeedback(null);
+      setPaymentProofNotice('');
     } else {
       setLegOcrScanningIdx(legIndex);
       setLegOcrFeedback((prev) => ({ ...prev, [legIndex]: null }));
     }
 
     try {
-      const res = await scanGcashReceiptFile(file);
-      if (res?.reference_number) {
+      const [ocrResult, uploadResult] = await Promise.allSettled([
+        scanGcashReceiptFile(file),
+        uploadPosProofImage(file)
+      ]);
+
+      const proofAttached = uploadResult.status === 'fulfilled' && attachUploadedProof(legIndex, uploadResult.value);
+      const ocrData = ocrResult.status === 'fulfilled' ? ocrResult.value : null;
+
+      if (ocrData?.reference_number) {
         if (legIndex === null) {
-          setReference(res.reference_number);
+          setReference(ocrData.reference_number);
           setOcrFeedback({
             ok: true,
-            text: `Detected Ref #${res.reference_number}${res.amount ? ` (₱${res.amount})` : ''}`
+            text: `Detected Ref #${ocrData.reference_number}${ocrData.amount ? ` (₱${ocrData.amount})` : ''}${proofAttached ? ' • Proof attached' : ''}`
           });
         } else {
-          handleSplitLegChange(legIndex, 'reference_number', res.reference_number);
+          handleSplitLegChange(legIndex, 'reference_number', ocrData.reference_number);
           setLegOcrFeedback((prev) => ({
             ...prev,
             [legIndex]: {
               ok: true,
-              text: `Detected Ref #${res.reference_number}`
+              text: `Detected Ref #${ocrData.reference_number}${proofAttached ? ' • Proof attached' : ''}`
             }
           }));
         }
       } else {
-        const msg = res?.warnings?.[0] || 'Could not detect reference number. Please type it manually.';
-        if (legIndex === null) setOcrFeedback({ ok: false, text: msg });
-        else setLegOcrFeedback((prev) => ({ ...prev, [legIndex]: { ok: false, text: msg } }));
+        const baseMsg = ocrResult.status === 'rejected'
+          ? (ocrResult.reason?.message || 'Receipt OCR scan failed.')
+          : (ocrData?.warnings?.[0] || 'Could not detect reference number.');
+        const msg = proofAttached
+          ? `${baseMsg} Proof photo was still attached.`
+          : `${baseMsg} Please enter it manually or upload proof.`;
+        if (legIndex === null) setOcrFeedback({ ok: proofAttached, text: msg });
+        else setLegOcrFeedback((prev) => ({ ...prev, [legIndex]: { ok: proofAttached, text: msg } }));
       }
     } catch (err) {
       const msg = err.message || 'Receipt OCR scan failed.';
@@ -421,6 +506,8 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
     let payloadAmountReceived = finalTotal;
     let payloadChange = 0;
     let payloadReference = '';
+    let payloadProofPath = '';
+    let payloadProofPreview = '';
     let payloadPayments = null;
 
     if (method === 'CASH') {
@@ -458,15 +545,21 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
           return;
         }
         const refTrim = (leg.reference_number || '').trim();
-        const legRefErr = validateReference(legCfg, refTrim);
-        if (legRefErr) {
-          setError(`Split leg #${i + 1}: ${legRefErr}`);
+        const proofPathTrim = (leg.proof_path || '').trim();
+        const legErr = validatePaymentProofInput(legCfg, {
+          reference: refTrim,
+          proofPath: proofPathTrim
+        });
+        if (legErr) {
+          setError(`Split leg #${i + 1}: ${legErr}`);
           return;
         }
         normalizedLegs.push({
           method: leg.method,
           amount: round2(legAmt),
-          reference_number: leg.method === 'CASH' || !refTrim ? null : refTrim
+          reference_number: leg.method === 'CASH' || !refTrim ? null : refTrim,
+          proof_path: leg.method === 'CASH' || !proofPathTrim ? null : proofPathTrim,
+          proof_preview: leg.method === 'CASH' ? '' : (leg.proof_preview || '')
         });
       }
       if (splitSummary.nonCashAllocated > finalTotal + 0.01) {
@@ -486,18 +579,23 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
         return;
       }
       const cleanRef = reference.trim();
-      const refErr = validateReference(activeWalletConfig, cleanRef);
-      if (refErr) {
-        setError(refErr);
+      const proofErr = validatePaymentProofInput(activeWalletConfig, {
+        reference: cleanRef,
+        proofPath: paymentProofPath
+      });
+      if (proofErr) {
+        setError(proofErr);
         return;
       }
       payloadReference = cleanRef;
+      payloadProofPath = paymentProofPath;
+      payloadProofPreview = paymentProofPreview;
     }
 
     // A retry of the same payload reuses the key; any change to discount/payment gets a fresh one.
     const attemptSig = JSON.stringify([
       discountType, promoCode, customMode, customValue, discountIdNumber, discountIdPhotoUrl,
-      method, payloadAmountReceived, payloadReference, payloadPayments
+      method, payloadAmountReceived, payloadReference, payloadProofPath, payloadPayments
     ]);
     if (!attemptRef.current) attemptRef.current = { sig: attemptSig, key: idempotencyKey };
     else if (attemptRef.current.sig !== attemptSig) attemptRef.current = { sig: attemptSig, key: generateIdempotencyKey() };
@@ -510,6 +608,8 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
         amountReceived: payloadAmountReceived,
         change: payloadChange,
         reference: payloadReference,
+        paymentProofPath: payloadProofPath,
+        paymentProofPreview: payloadProofPreview,
         payments: payloadPayments,
         discountType,
         discountLabel,
@@ -929,51 +1029,122 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
                     </div>
                   )}
 
-                <div className="flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <label className="text-xs font-semibold text-gray-700">{activeWalletConfig.label} Reference Number{activeWalletConfig.requires_reference ? ' *' : ' (optional)'}</label>
-                    {method === 'GCASH' && canUseFeature('POS.GCashOCR') && <label className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-zinc-900 hover:bg-black text-white rounded-lg text-[11px] font-bold cursor-pointer">
-                      <span>{ocrScanning ? 'Scanning Receipt...' : 'Scan Receipt (OCR)'}</span>
-                      <input
-                        type="file"
-                        accept=".png,.jpg,.jpeg,.webp"
-                        disabled={ocrScanning || submitting}
-                        onChange={(e) => handleGcashOcrUpload(e, null)}
-                        className="hidden"
-                      />
-                    </label>}
-                  </div>
-                  {ocrFeedback && (
-                    <div
-                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border ${
-                        ocrFeedback.ok
-                          ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                          : 'bg-amber-50 border-amber-200 text-amber-800'
-                      }`}
-                    >
-                      {ocrFeedback.text}
-                    </div>
-                  )}
-                  <input
-                    type="text"
-                    inputMode={activeWalletConfig.ref_numeric ? 'numeric' : undefined}
-                    maxLength={activeWalletConfig.ref_numeric ? Math.max(activeWalletConfig.ref_max + 20, 60) : activeWalletConfig.ref_max}
-                    autoFocus
-                    placeholder={
-                      activeWalletConfig.requires_reference
-                        ? `Enter ${activeWalletConfig.ref_min === activeWalletConfig.ref_max ? activeWalletConfig.ref_min : `${activeWalletConfig.ref_min}-${activeWalletConfig.ref_max}`}${activeWalletConfig.ref_numeric ? ' digit' : ' character'} Reference #`
-                        : 'Reference # (optional)'
-                    }
-                    value={reference}
-                    onChange={(e) => setReference(activeWalletConfig.ref_numeric ? e.target.value.replace(/\D/g, '') : e.target.value)}
-                    required={activeWalletConfig.requires_reference}
-                    disabled={submitting}
-                    className="w-full px-4 py-2.5 text-sm font-medium border border-gray-300 rounded-xl focus:outline-none focus:border-gray-900 transition-all disabled:bg-gray-100"
-                  />
-                  {reference.trim() && validateReference(activeWalletConfig, reference) && (
-                    <div className="text-[11px] font-semibold text-rose-600">{validateReference(activeWalletConfig, reference)}</div>
-                  )}
-                </div>
+                {(() => {
+                  const proofMode = activeWalletConfig.proof_mode || 'REFERENCE';
+                  const refRequired = proofMode === 'BOTH' || (proofMode === 'REFERENCE' && activeWalletConfig.requires_reference);
+                  const photoRequired = proofMode === 'PHOTO' || proofMode === 'BOTH';
+                  const refSuffix = refRequired ? ' *' : proofMode === 'EITHER' ? ' (or upload photo)' : ' (optional)';
+                  const photoSuffix = photoRequired ? ' *' : proofMode === 'EITHER' ? ' (or enter reference #)' : ' (optional)';
+                  const lenHint = activeWalletConfig.ref_min === activeWalletConfig.ref_max
+                    ? activeWalletConfig.ref_min
+                    : `${activeWalletConfig.ref_min}-${activeWalletConfig.ref_max}`;
+                  const refErrMsg = reference.trim() ? validateReference(activeWalletConfig, reference) : '';
+
+                  return (
+                    <>
+                      {proofMode === 'PAYMONGO' && (
+                        <div className="px-3 py-2 rounded-xl border border-amber-200 bg-amber-50 text-[11px] font-medium text-amber-800">
+                          PayMongo integration is scheduled for future setup. Record an optional reference # or proof photo if received manually.
+                        </div>
+                      )}
+
+                      <div className="flex flex-col gap-1.5">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <label className="text-xs font-semibold text-gray-700">
+                            {activeWalletConfig.label} Reference Number{refSuffix}
+                          </label>
+                          {method === 'GCASH' && canUseFeature('POS.GCashOCR') && (
+                            <label className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-zinc-900 hover:bg-black text-white rounded-lg text-[11px] font-bold cursor-pointer">
+                              <span>{ocrScanning ? 'Scanning Receipt...' : 'Scan Receipt (OCR)'}</span>
+                              <input
+                                type="file"
+                                accept=".png,.jpg,.jpeg,.webp"
+                                disabled={ocrScanning || uploadingPaymentProof || submitting}
+                                onChange={(e) => handleGcashOcrUpload(e, null)}
+                                className="hidden"
+                              />
+                            </label>
+                          )}
+                        </div>
+                        {ocrFeedback && (
+                          <div
+                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border ${
+                              ocrFeedback.ok
+                                ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                                : 'bg-amber-50 border-amber-200 text-amber-800'
+                            }`}
+                          >
+                            {ocrFeedback.text}
+                          </div>
+                        )}
+                        <input
+                          type="text"
+                          inputMode={activeWalletConfig.ref_numeric ? 'numeric' : undefined}
+                          maxLength={activeWalletConfig.ref_numeric ? Math.max(activeWalletConfig.ref_max + 20, 60) : activeWalletConfig.ref_max}
+                          autoFocus
+                          placeholder={
+                            refRequired || proofMode === 'EITHER'
+                              ? `Enter ${lenHint}${activeWalletConfig.ref_numeric ? ' digit' : ' character'} Reference #`
+                              : 'Reference # (optional)'
+                          }
+                          value={reference}
+                          onChange={(e) => setReference(activeWalletConfig.ref_numeric ? e.target.value.replace(/\D/g, '') : e.target.value)}
+                          required={Boolean(refRequired)}
+                          disabled={submitting}
+                          className="w-full px-4 py-2.5 text-sm font-medium border border-gray-300 rounded-xl focus:outline-none focus:border-gray-900 transition-all disabled:bg-gray-100"
+                        />
+                        {refErrMsg && (
+                          <div className="text-[11px] font-semibold text-rose-600">{refErrMsg}</div>
+                        )}
+                      </div>
+
+                      <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-xl space-y-2">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className="text-xs font-semibold text-gray-700">
+                            Payment Proof Photo{photoSuffix}
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <label className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white hover:bg-zinc-100 text-zinc-800 border border-zinc-300 rounded-lg text-[11px] font-bold cursor-pointer">
+                              <span>{uploadingPaymentProof ? 'Uploading...' : paymentProofPath ? 'Replace Photo' : 'Upload Photo'}</span>
+                              <input
+                                type="file"
+                                accept=".png,.jpg,.jpeg,.webp"
+                                disabled={uploadingPaymentProof || ocrScanning || submitting}
+                                onChange={(e) => handleUploadPaymentProof(e, null)}
+                                className="hidden"
+                              />
+                            </label>
+                            {paymentProofPath && (
+                              <button
+                                type="button"
+                                onClick={() => clearUploadedProof(null)}
+                                disabled={submitting}
+                                className="px-2 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-50 rounded-lg bg-transparent border-none cursor-pointer"
+                              >
+                                Remove
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        {paymentProofPath && (
+                          <div className="flex items-center justify-between gap-2 text-[11px] text-emerald-700 font-semibold">
+                            <span>{paymentProofNotice || 'Payment proof photo attached.'}</span>
+                            {paymentProofPreview && (
+                              <a
+                                href={paymentProofPreview}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-zinc-900 underline hover:text-black shrink-0"
+                              >
+                                View Photo
+                              </a>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  );
+                })()}
               </div>
             )}
 
@@ -1050,16 +1221,24 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
                         )}
                         {methodCfg(leg.method)?.type !== 'CASH' && (() => {
                           const cfg = methodCfg(leg.method);
+                          const legMode = cfg?.proof_mode || 'REFERENCE';
+                          const legRefReq = legMode === 'BOTH' || (legMode === 'REFERENCE' && cfg?.requires_reference);
                           return (
                             <input
                               type="text"
                               inputMode={cfg?.ref_numeric ? 'numeric' : undefined}
                               maxLength={cfg?.ref_numeric ? Math.max((cfg?.ref_max || 13) + 20, 60) : (cfg?.ref_max || 60)}
-                              placeholder={cfg?.requires_reference ? `Ref # (${cfg.ref_min === cfg.ref_max ? cfg.ref_min : `${cfg.ref_min}-${cfg.ref_max}`}${cfg.ref_numeric ? ' digits' : ' chars'})` : 'Ref # (optional)'}
+                              placeholder={
+                                legRefReq
+                                  ? `Ref # (${cfg.ref_min === cfg.ref_max ? cfg.ref_min : `${cfg.ref_min}-${cfg.ref_max}`}${cfg.ref_numeric ? ' digits' : ' chars'}) *`
+                                  : legMode === 'EITHER'
+                                    ? 'Ref # (or upload photo)'
+                                    : 'Ref # (optional)'
+                              }
                               value={leg.reference_number}
                               onChange={(e) => handleSplitLegChange(idx, 'reference_number', cfg?.ref_numeric ? e.target.value.replace(/\D/g, '') : e.target.value)}
                               className="flex-1 px-2.5 py-1.5 bg-white border border-zinc-300 rounded-lg text-xs font-medium"
-                              required={Boolean(cfg?.requires_reference)}
+                              required={Boolean(legRefReq)}
                             />
                           );
                         })()}
@@ -1069,7 +1248,7 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
                             <input
                               type="file"
                               accept=".png,.jpg,.jpeg,.webp"
-                              disabled={legOcrScanningIdx === idx || submitting}
+                              disabled={legOcrScanningIdx === idx || legProofUploadingIdx === idx || submitting}
                               onChange={(e) => handleGcashOcrUpload(e, idx)}
                               className="hidden"
                             />
@@ -1085,6 +1264,52 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
                           </button>
                         )}
                       </div>
+                      {methodCfg(leg.method)?.type !== 'CASH' && (() => {
+                        const cfg = methodCfg(leg.method);
+                        const legMode = cfg?.proof_mode || 'REFERENCE';
+                        const photoReq = legMode === 'PHOTO' || legMode === 'BOTH';
+                        return (
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <label className="inline-flex items-center px-2 py-1 bg-white hover:bg-zinc-100 text-zinc-800 border border-zinc-300 rounded-md font-bold cursor-pointer">
+                                <span>{legProofUploadingIdx === idx ? 'Uploading...' : leg.proof_path ? 'Replace Proof' : `Upload Proof${photoReq ? ' *' : ''}`}</span>
+                                <input
+                                  type="file"
+                                  accept=".png,.jpg,.jpeg,.webp"
+                                  disabled={legProofUploadingIdx === idx || legOcrScanningIdx === idx || submitting}
+                                  onChange={(e) => handleUploadPaymentProof(e, idx)}
+                                  className="hidden"
+                                />
+                              </label>
+                              {leg.proof_path && (
+                                <>
+                                  <span className="font-semibold text-emerald-700">Proof attached</span>
+                                  {leg.proof_preview && (
+                                    <a
+                                      href={leg.proof_preview}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="font-semibold text-zinc-800 underline hover:text-black"
+                                    >
+                                      View
+                                    </a>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => clearUploadedProof(idx)}
+                                    className="font-semibold text-rose-600 hover:underline bg-transparent border-none p-0 cursor-pointer"
+                                  >
+                                    Remove
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                            {legMode === 'PAYMONGO' && (
+                              <span className="text-amber-700 font-medium">PayMongo future setup (optional manual proof)</span>
+                            )}
+                          </div>
+                        );
+                      })()}
                       {legOcrFeedback[idx] && (
                         <div
                           className={`text-[11px] font-semibold px-2 py-1 rounded border ${

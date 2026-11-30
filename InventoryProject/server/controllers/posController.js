@@ -47,6 +47,7 @@ export const createSale = async (req, res) => {
       payment_method,
       amount_received,
       transaction_reference,
+      payment_proof_path,
       payments
     } = req.body;
 
@@ -159,6 +160,7 @@ export const createSale = async (req, res) => {
           payment_method,
           amount_received,
           transaction_reference,
+          payment_proof_path,
           payments,
           finalTotal: discountResult.final_total,
           posSettings

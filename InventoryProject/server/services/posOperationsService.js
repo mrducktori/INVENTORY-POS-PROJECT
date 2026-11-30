@@ -26,6 +26,7 @@ const PIN_WINDOW_MS = 5 * 60 * 1000;
 // Ids are fixed by the sale_payments.method DB CHECK; owners only toggle/configure them.
 export const PAYMENT_METHOD_IDS = ["CASH", "GCASH", "MAYA", "QRPH", "CARD"];
 export const ALLOWED_METHODS = [...PAYMENT_METHOD_IDS, "SPLIT"];
+export const PROOF_MODES = ["REFERENCE", "PHOTO", "BOTH", "EITHER", "PAYMONGO"];
 const EWALLET_METHODS = ["GCASH", "MAYA", "QRPH"];
 const QR_PROVIDERS = ["GCASH"];
 const ALLOWED_KDS_STATUSES = ["PENDING", "PREPARING", "READY", "SERVED", "CANCELLED"];
@@ -183,11 +184,11 @@ export const DEFAULT_POS_SETTINGS = {
     apply_to_delivery: true
   },
   payment_methods: [
-    { id: "CASH", label: "Cash", type: "CASH", enabled: true, requires_reference: false, ref_min: 4, ref_max: 60, ref_numeric: false, account_name: "", account_number: "", qr_image_url: "", instructions: "" },
-    { id: "GCASH", label: "GCash", type: "EWALLET", enabled: true, requires_reference: true, ref_min: 13, ref_max: 13, ref_numeric: true, account_name: "CofTea Cafe", account_number: "", qr_image_url: "", instructions: "Scan QR or send to GCash number and enter the Reference #." },
-    { id: "MAYA", label: "Maya", type: "EWALLET", enabled: false, requires_reference: true, ref_min: 4, ref_max: 60, ref_numeric: false, account_name: "CofTea Cafe", account_number: "", qr_image_url: "", instructions: "Scan QR or send to Maya number and enter the Reference #." },
-    { id: "QRPH", label: "QR Ph", type: "EWALLET", enabled: false, requires_reference: true, ref_min: 4, ref_max: 60, ref_numeric: false, account_name: "CofTea Cafe", account_number: "", qr_image_url: "", instructions: "Scan QRPH code and enter the Reference #." },
-    { id: "CARD", label: "Card", type: "CARD", enabled: false, requires_reference: true, ref_min: 4, ref_max: 60, ref_numeric: false, account_name: "", account_number: "", qr_image_url: "", instructions: "Enter the card approval code." }
+    { id: "CASH", label: "Cash", type: "CASH", enabled: true, requires_reference: false, proof_mode: "REFERENCE", ref_min: 4, ref_max: 60, ref_numeric: false, account_name: "", account_number: "", qr_image_url: "", instructions: "" },
+    { id: "GCASH", label: "GCash", type: "EWALLET", enabled: true, requires_reference: true, proof_mode: "REFERENCE", ref_min: 13, ref_max: 13, ref_numeric: true, account_name: "CofTea Cafe", account_number: "", qr_image_url: "", instructions: "Scan QR or send to GCash number and verify via the configured proof option." },
+    { id: "MAYA", label: "Maya", type: "EWALLET", enabled: false, requires_reference: true, proof_mode: "REFERENCE", ref_min: 4, ref_max: 60, ref_numeric: false, account_name: "CofTea Cafe", account_number: "", qr_image_url: "", instructions: "Scan QR or send to Maya number and verify via the configured proof option." },
+    { id: "QRPH", label: "QR Ph", type: "EWALLET", enabled: false, requires_reference: true, proof_mode: "REFERENCE", ref_min: 4, ref_max: 60, ref_numeric: false, account_name: "CofTea Cafe", account_number: "", qr_image_url: "", instructions: "Scan QRPH code and verify via the configured proof option." },
+    { id: "CARD", label: "Card", type: "CARD", enabled: false, requires_reference: true, proof_mode: "REFERENCE", ref_min: 4, ref_max: 60, ref_numeric: false, account_name: "", account_number: "", qr_image_url: "", instructions: "Enter the card approval code." }
   ],
   allow_split: true,
   max_split_legs: 2
@@ -391,12 +392,27 @@ export const normalizePosSettings = (raw = {}, { strict = false } = {}) => {
       refMin = refMax;
     }
     const isCash = def.id === "CASH";
+    const rawProofMode = String(m.proof_mode ?? def.proof_mode ?? "REFERENCE").trim().toUpperCase();
+    if (strict && !isCash && m.proof_mode !== undefined && !PROOF_MODES.includes(rawProofMode)) {
+      throw createHttpError(400, `${def.id}: invalid proof_mode "${m.proof_mode}".`);
+    }
+    const proof_mode = isCash
+      ? "REFERENCE"
+      : (PROOF_MODES.includes(rawProofMode) ? rawProofMode : "REFERENCE");
+    const requires_reference = isCash
+      ? false
+      : proof_mode === "BOTH"
+        ? true
+        : (proof_mode === "PHOTO" || proof_mode === "EITHER" || proof_mode === "PAYMONGO")
+          ? false
+          : (typeof m.requires_reference === "boolean" ? m.requires_reference : def.requires_reference);
     return {
       id: def.id,
       label: String(m.label ?? def.label).trim().slice(0, 30) || def.label,
       type: def.type,
       enabled: isCash ? true : (typeof m.enabled === "boolean" ? m.enabled : def.enabled),
-      requires_reference: isCash ? false : (typeof m.requires_reference === "boolean" ? m.requires_reference : def.requires_reference),
+      requires_reference,
+      proof_mode,
       ref_min: refMin,
       ref_max: refMax,
       ref_numeric: typeof m.ref_numeric === "boolean" ? m.ref_numeric : def.ref_numeric,
@@ -863,6 +879,7 @@ export const validateAndNormalizePayments = ({
   payment_method = "CASH",
   amount_received = 0,
   transaction_reference = "",
+  payment_proof_path = "",
   payments = null,
   finalTotal = 0,
   posSettings = null
@@ -885,6 +902,50 @@ export const validateAndNormalizePayments = ({
     const ref = validateTextLength(input, { label, min: c.ref_min, max: c.ref_max, required: true });
     if (c.ref_numeric && !/^\d+$/.test(ref)) throw createHttpError(400, `${label} must contain digits only.`);
     return ref;
+  };
+  const validateNonCashProof = (id, rawRef, rawProof) => {
+    const c = cfg[id];
+    const mode = c.proof_mode || "REFERENCE";
+    const proofStr = String(rawProof ?? "").trim();
+    let proof_path = null;
+    if (proofStr) {
+      if (!isValidProofPath(proofStr)) {
+        throw createHttpError(400, `${c.label} payment proof must be a valid uploaded photo.`);
+      }
+      proof_path = proofStr;
+    }
+
+    const rawTrimmed = String(rawRef ?? "").trim();
+    const hasRef = rawTrimmed.length > 0;
+    let reference_number = null;
+
+    if (mode === "BOTH") {
+      reference_number = cleanReference(id, rawRef);
+      if (!proof_path) {
+        throw createHttpError(400, `${c.label} requires both a reference number and a payment proof photo.`);
+      }
+    } else if (mode === "PHOTO") {
+      if (!proof_path) {
+        throw createHttpError(400, `${c.label} payment proof photo is required.`);
+      }
+      reference_number = rawTrimmed.slice(0, 60) || null;
+    } else if (mode === "EITHER") {
+      if (!hasRef && !proof_path) {
+        throw createHttpError(400, `${c.label} requires either a reference number or a payment proof photo.`);
+      }
+      if (hasRef) {
+        reference_number = cleanReference(id, rawRef);
+      }
+    } else if (mode === "PAYMONGO") {
+      // PayMongo gateway is not connected yet; accept optional manual ref/photo honestly.
+      reference_number = rawTrimmed.slice(0, 60) || null;
+    } else {
+      reference_number = c.requires_reference
+        ? cleanReference(id, rawRef)
+        : (rawTrimmed.slice(0, 60) || null);
+    }
+
+    return { reference_number, proof_path };
   };
 
   const targetTotal = Math.max(0, round2(finalTotal));
@@ -914,9 +975,12 @@ export const validateAndNormalizePayments = ({
       });
 
       let ref = null;
+      let proofPath = null;
       if (legMethod !== "CASH") {
         const raw = leg?.reference_number ?? leg?.reference ?? "";
-        ref = cfg[legMethod].requires_reference ? cleanReference(legMethod, raw) : (String(raw).trim().slice(0, 60) || null);
+        const proof = validateNonCashProof(legMethod, raw, leg?.proof_path);
+        ref = proof.reference_number;
+        proofPath = proof.proof_path;
         nonCashSum = round2(nonCashSum + legAmount);
       }
 
@@ -924,7 +988,8 @@ export const validateAndNormalizePayments = ({
       normalizedLegs.push({
         method: legMethod,
         amount: round2(legAmount),
-        reference_number: ref
+        reference_number: ref,
+        proof_path: proofPath
       });
     }
 
@@ -949,15 +1014,14 @@ export const validateAndNormalizePayments = ({
 
   assertEnabled(method);
   if (method !== "CASH") {
-    const cleanRef = cfg[method].requires_reference
-      ? cleanReference(method, transaction_reference)
-      : String(transaction_reference ?? "").trim().slice(0, 60);
+    const rawProof = payment_proof_path || (Array.isArray(payments) ? payments[0]?.proof_path : "");
+    const { reference_number: cleanRef, proof_path: proofPath } = validateNonCashProof(method, transaction_reference, rawProof);
     return {
       payment_method: method,
       amount_received: targetTotal,
       change_amount: 0,
-      transaction_reference: cleanRef,
-      payments: [{ method, amount: targetTotal, reference_number: cleanRef || null }]
+      transaction_reference: cleanRef || "",
+      payments: [{ method, amount: targetTotal, reference_number: cleanRef || null, proof_path: proofPath }]
     };
   }
 
@@ -980,7 +1044,7 @@ export const validateAndNormalizePayments = ({
     amount_received: round2(received),
     change_amount: changeAmount,
     transaction_reference: "",
-    payments: [{ method: "CASH", amount: round2(received), reference_number: null }]
+    payments: [{ method: "CASH", amount: round2(received), reference_number: null, proof_path: null }]
   };
 };
 
@@ -1006,8 +1070,9 @@ export const hashCheckoutPayload = (body = {}) => {
     payment: [
       body.payment_method ?? null,
       Number(body.amount_received) || 0,
+      body.payment_proof_path || null,
       Array.isArray(body.payments)
-        ? body.payments.map((p) => [p?.method, Number(p?.amount) || 0, p?.reference_number || null])
+        ? body.payments.map((p) => [p?.method, Number(p?.amount) || 0, p?.reference_number || null, p?.proof_path || null])
         : null
     ]
   };

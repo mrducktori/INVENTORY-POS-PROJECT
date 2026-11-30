@@ -5,7 +5,7 @@ import { uploadCmsImage } from '../../../api/cmsApi';
 import SearchableIngredientSelect from '../../../components/shared/SearchableIngredientSelect';
 import InfoTip from '../../../components/shared/InfoTip';
 import { getCurrentUser } from '../../../utils/authUtils';
-import { resolvePaymentMethods } from './paymentMethodDefaults';
+import { PROOF_MODES, resolvePaymentMethods } from './paymentMethodDefaults';
 
 const BUILTIN_DISCOUNT_IDS = new Set(['SENIOR', 'PWD', 'STUDENT', 'STAFF']);
 const RESERVED_DISCOUNT_IDS = new Set(['NONE', 'PROMO', 'PROMO_CODE', 'CUSTOM']);
@@ -241,7 +241,16 @@ const PosSettingsModal = ({ allIngredients = [], initialSettings = null, onSaved
   const handleMethodChange = (id, field, value) => {
     setSettings((prev) => ({
       ...prev,
-      payment_methods: prev.payment_methods.map((m) => (m.id === id ? { ...m, [field]: value } : m))
+      payment_methods: prev.payment_methods.map((m) => {
+        if (m.id !== id) return m;
+        const next = { ...m, [field]: value };
+        if (field === 'proof_mode') {
+          if (value === 'BOTH') next.requires_reference = true;
+          else if (value === 'PHOTO' || value === 'EITHER' || value === 'PAYMONGO') next.requires_reference = false;
+          else if (value === 'REFERENCE' && m.proof_mode !== 'REFERENCE') next.requires_reference = true;
+        }
+        return next;
+      })
     }));
   };
 
@@ -910,53 +919,85 @@ const PosSettingsModal = ({ allIngredients = [], initialSettings = null, onSaved
                             />
                           )}
 
-                          {!isCash && (
-                            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-2 border-t border-gray-100">
-                              <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-700 cursor-pointer select-none">
-                                <input
-                                  type="checkbox"
-                                  checked={pm.requires_reference}
-                                  onChange={(e) => handleMethodChange(id, 'requires_reference', e.target.checked)}
-                                  className="w-3.5 h-3.5 accent-gray-900"
-                                />
-                                Requires reference #
-                              </label>
-                              <div className={`inline-flex items-center gap-1.5 text-xs font-semibold text-gray-700 ${pm.requires_reference ? '' : 'opacity-50'}`}>
-                                Length
-                                <input
-                                  type="number"
-                                  min="1"
-                                  max="60"
-                                  disabled={!pm.requires_reference}
-                                  value={pm.ref_min}
-                                  onChange={(e) => handleMethodChange(id, 'ref_min', Math.min(60, Math.max(1, Number(e.target.value) || 1)))}
-                                  aria-label={`${pm.label} minimum reference length`}
-                                  className="w-16 px-2 py-1 border border-gray-300 rounded-lg text-xs font-bold font-mono bg-white text-right"
-                                />
-                                to
-                                <input
-                                  type="number"
-                                  min="1"
-                                  max="60"
-                                  disabled={!pm.requires_reference}
-                                  value={pm.ref_max}
-                                  onChange={(e) => handleMethodChange(id, 'ref_max', Math.min(60, Math.max(1, Number(e.target.value) || 1)))}
-                                  aria-label={`${pm.label} maximum reference length`}
-                                  className="w-16 px-2 py-1 border border-gray-300 rounded-lg text-xs font-bold font-mono bg-white text-right"
-                                />
+                          {!isCash && (() => {
+                            const proofMode = pm.proof_mode || 'REFERENCE';
+                            const usesRefFormat = proofMode === 'BOTH' || proofMode === 'EITHER' || (proofMode === 'REFERENCE' && pm.requires_reference);
+                            const selectedModeMeta = PROOF_MODES.find((opt) => opt.id === proofMode);
+                            return (
+                              <div className="space-y-2.5 pt-2 border-t border-gray-100">
+                                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-gray-700">
+                                    <span>Verification</span>
+                                    <select
+                                      value={proofMode}
+                                      onChange={(e) => handleMethodChange(id, 'proof_mode', e.target.value)}
+                                      aria-label={`${pm.label} verification mode`}
+                                      className="px-2.5 py-1 border border-gray-300 rounded-lg text-xs font-semibold bg-white text-gray-900"
+                                    >
+                                      {PROOF_MODES.map((opt) => (
+                                        <option key={opt.id} value={opt.id}>{opt.label}</option>
+                                      ))}
+                                    </select>
+                                  </label>
+
+                                  {proofMode === 'REFERENCE' && (
+                                    <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-700 cursor-pointer select-none">
+                                      <input
+                                        type="checkbox"
+                                        checked={pm.requires_reference}
+                                        onChange={(e) => handleMethodChange(id, 'requires_reference', e.target.checked)}
+                                        className="w-3.5 h-3.5 accent-gray-900"
+                                      />
+                                      Requires reference #
+                                    </label>
+                                  )}
+
+                                  <div className={`inline-flex items-center gap-1.5 text-xs font-semibold text-gray-700 ${usesRefFormat ? '' : 'opacity-50'}`}>
+                                    Length
+                                    <input
+                                      type="number"
+                                      min="1"
+                                      max="60"
+                                      disabled={!usesRefFormat}
+                                      value={pm.ref_min}
+                                      onChange={(e) => handleMethodChange(id, 'ref_min', Math.min(60, Math.max(1, Number(e.target.value) || 1)))}
+                                      aria-label={`${pm.label} minimum reference length`}
+                                      className="w-16 px-2 py-1 border border-gray-300 rounded-lg text-xs font-bold font-mono bg-white text-right"
+                                    />
+                                    to
+                                    <input
+                                      type="number"
+                                      min="1"
+                                      max="60"
+                                      disabled={!usesRefFormat}
+                                      value={pm.ref_max}
+                                      onChange={(e) => handleMethodChange(id, 'ref_max', Math.min(60, Math.max(1, Number(e.target.value) || 1)))}
+                                      aria-label={`${pm.label} maximum reference length`}
+                                      className="w-16 px-2 py-1 border border-gray-300 rounded-lg text-xs font-bold font-mono bg-white text-right"
+                                    />
+                                  </div>
+                                  <label className={`inline-flex items-center gap-1.5 text-xs font-semibold text-gray-700 select-none ${usesRefFormat ? 'cursor-pointer' : 'opacity-50'}`}>
+                                    <input
+                                      type="checkbox"
+                                      checked={pm.ref_numeric}
+                                      disabled={!usesRefFormat}
+                                      onChange={(e) => handleMethodChange(id, 'ref_numeric', e.target.checked)}
+                                      className="w-3.5 h-3.5 accent-gray-900"
+                                    />
+                                    Numbers only
+                                  </label>
+                                </div>
+                                {proofMode === 'PAYMONGO' && (
+                                  <div className="px-3 py-1.5 rounded-lg border border-amber-200 bg-amber-50 text-[11px] font-medium text-amber-800">
+                                    PayMongo API is not connected yet. Cashiers can record an optional reference # or proof photo in the meantime.
+                                  </div>
+                                )}
+                                {proofMode !== 'PAYMONGO' && selectedModeMeta && (
+                                  <div className="text-[11px] text-gray-500">{selectedModeMeta.description}</div>
+                                )}
                               </div>
-                              <label className={`inline-flex items-center gap-1.5 text-xs font-semibold text-gray-700 select-none ${pm.requires_reference ? 'cursor-pointer' : 'opacity-50'}`}>
-                                <input
-                                  type="checkbox"
-                                  checked={pm.ref_numeric}
-                                  disabled={!pm.requires_reference}
-                                  onChange={(e) => handleMethodChange(id, 'ref_numeric', e.target.checked)}
-                                  className="w-3.5 h-3.5 accent-gray-900"
-                                />
-                                Numbers only
-                              </label>
-                            </div>
-                          )}
+                            );
+                          })()}
                         </div>
                       );
                     })}

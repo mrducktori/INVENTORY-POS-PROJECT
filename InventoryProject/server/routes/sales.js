@@ -521,6 +521,13 @@ router.get('/:id', async (req, res) => {
     const sale = enrichSalesWithMetadata([data], voidsMap, metaMap)[0];
     const proofPath = sale?.discount_details?.id_photo_path;
     if (proofPath) sale.discount_details = { ...sale.discount_details, id_photo_url: await signPosProof(proofPath) };
+    if (Array.isArray(sale?.payments) && sale.payments.some((leg) => leg?.proof_path)) {
+      sale.payments = await Promise.all(
+        sale.payments.map(async (leg) => (
+          leg?.proof_path ? { ...leg, proof_url: await signPosProof(leg.proof_path) } : leg
+        ))
+      );
+    }
     res.json(sale);
   } catch (err) {
     res.status(500).json({ error: err.message });

@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Configurable E-Wallet Payment Verification & Proof Uploads - 2026-12-01]
+- **Configurable Verification Modes (`posOperationsService.js`, `paymentMethodDefaults.js`, `PosSettingsModal.jsx`)**: Added `proof_mode` per non-cash method (`REFERENCE`, `PHOTO`, `BOTH`, `EITHER`, and future-setup placeholder `PAYMONGO`) with validation in `normalizePosSettings` and `validateAndNormalizePayments`.
+- **Checkout Proof Photo Upload & Receipt Display (`PaymentModal.jsx`, `posController.js`, `usePOS.js`, `sales.js`, `SalesReceiptModal.jsx`)**: Cashiers can upload payment proof photos (stored privately in `pos-proofs` via `POST /api/pos/upload-proof`, auto-attached on GCash OCR scans too) for both single non-cash and split payment legs; added proof path hashing in `hashCheckoutPayload`, signed `proof_url`s in `GET /api/sales/:id`, and `View Proof` links in `SalesReceiptModal`.
+
 ## [Ingredient Dropdown Z-Index Fix, Product Photos & Per-Size Recipes - 2026-12-01]
 - **Fixed invisible ingredient dropdown inside modals (`src/components/shared/SearchableIngredientSelect.jsx`)**: Raised the portaled dropdown `zIndex` from `2000` to `99998` so it renders above modals (`z-[9999]`–`z-[99990]`, including `CategorySettingsModal`, `ModifyProductModal`, `PurchaseOrderForm`, and `PosSettingsModal`) while staying below confirmation/notice overlays.
 - **Completed active product photos & per-size recipe quantities (Supabase data)**: Added studio product photos to `cms-images` for the 6 active products missing `image_url`, and populated proportional `size_quantities` across 140 drink recipe rows (`COFFEE`, `FRAPPE`, `FRUIT DRINKS`, `MILK TEA`).
