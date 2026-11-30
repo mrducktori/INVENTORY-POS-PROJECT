@@ -1,7 +1,8 @@
 import { supabase } from "../config/supabaseClient.js";
 import { logAudit } from "../utils/auditHelper.js";
 import { getManilaDate, getManilaDateOnly } from "../utils/dateUtils.js";
-import { LIMITS, validateNumberBound, validateTextLength } from "../utils/validationHelper.js";
+import { LIMITS, validateNumberBound, validateTextLength, validatePurchaseUnit } from "../utils/validationHelper.js";
+import { syncIngredientCostFromSuppliers } from "./inventoryService.js";
 import { randomUUID } from "node:crypto";
 import { findSimilarName, normalizeName } from "../utils/stringHelper.js";
 import * as batchService from "./batchService.js";
@@ -1606,7 +1607,7 @@ const findActiveIngredient = async (cleanName, brand) => {
 
 const describeItem = (x) => (x.brand ? `${x.name} (${x.brand})` : x.name);
 
-const insertIngredientRow = async (f) => {
+const insertIngredientRow = async (f, lowStockAlert = 0) => {
   const unitCost = f.price > 0 ? Math.round((f.price / f.conversion_factor) * 10000) / 10000 : 0;
   const { data, error } = await supabase
     .from('ingredients')
@@ -1616,7 +1617,7 @@ const insertIngredientRow = async (f) => {
       category: f.category,
       unit: f.unit,
       stock_quantity: 0,
-      low_stock_alert: 0,
+      low_stock_alert: lowStockAlert,
       purchase_unit: f.purchase_unit,
       conversion_factor: f.conversion_factor,
       cost_per_purchase_unit: f.price,
@@ -1663,7 +1664,7 @@ export const addSupplierCatalogItemForUser = async (user, body = {}) => {
         max: LIMITS.CONVERSION_FACTOR_MAX,
         allowZero: false
       }),
-      purchase_unit: validateTextLength(default_purchase_unit || new_ingredient.purchase_unit || 'Pack', { label: 'Purchase unit', min: 1, max: 40, required: true }),
+      purchase_unit: validatePurchaseUnit(default_purchase_unit || new_ingredient.purchase_unit || 'Pack'),
       price
     };
     const existing = await findActiveIngredient(fields.name, fields.brand);
@@ -1705,10 +1706,7 @@ export const addSupplierCatalogItemForUser = async (user, body = {}) => {
     .maybeSingle();
   if (existingRow) throw httpErr(409, `"${targetIngredient.name}" is already in your catalog.`);
 
-  const cleanPurchaseUnit = validateTextLength(
-    default_purchase_unit || targetIngredient.purchase_unit || targetIngredient.unit || 'Unit',
-    { label: 'Purchase unit', min: 1, max: 40, required: true }
-  );
+  const cleanPurchaseUnit = validatePurchaseUnit(default_purchase_unit || targetIngredient.unit || 'Unit');
   const convFactor = Number(targetIngredient.conversion_factor) > 0
     ? Number(targetIngredient.conversion_factor)
     : (Number(default_conversion_factor) > 0 ? Number(default_conversion_factor) : 1);
@@ -1732,15 +1730,8 @@ export const addSupplierCatalogItemForUser = async (user, body = {}) => {
     .single();
   if (insertErr) throw insertErr;
 
-  // The supplier's price lives on their own catalog entry (POs use it). It only seeds the shop's cost
-  // when none is set yet, so one supplier cannot overwrite what the shop already pays.
-  if (price > 0 && !(Number(targetIngredient.cost_per_purchase_unit) > 0)) {
-    const unitCost = Math.round((price / convFactor) * 10000) / 10000;
-    await supabase
-      .from('ingredients')
-      .update({ cost_per_purchase_unit: price, unit_cost: unitCost })
-      .eq('id', targetIngredient.id);
-  }
+  // The shop's cost follows the cheapest linked supplier price, so one supplier cannot overwrite the others.
+  await syncIngredientCostFromSuppliers(targetIngredient.id);
 
   return {
     item: inserted,
@@ -1793,7 +1784,7 @@ export const listPendingMaterialRequests = async () =>
   (await getMaterialRequests()).filter((r) => r.status === 'PENDING');
 
 /** Owner/Admin approves: the raw material is created and linked to the requesting supplier. */
-export const approveMaterialRequest = async (requestId, existingIngredientId = null) => updateMaterialRequests(async (list) => {
+export const approveMaterialRequest = async (requestId, existingIngredientId = null, lowStockAlert = 0) => updateMaterialRequests(async (list) => {
   const idx = list.findIndex((r) => r.id === requestId && r.status === 'PENDING');
   if (idx < 0) throw httpErr(404, 'Request not found or already reviewed.');
   const req = list[idx];
@@ -1821,6 +1812,7 @@ export const approveMaterialRequest = async (requestId, existingIngredientId = n
       default_price: req.price
     }]);
     if (linkErr) throw linkErr;
+    await syncIngredientCostFromSuppliers(target.id);
     list.splice(idx, 1);
     return { request: req, ingredient: target, linked_existing: true };
   }
@@ -1828,7 +1820,7 @@ export const approveMaterialRequest = async (requestId, existingIngredientId = n
   const existing = await findActiveIngredient(req.name, req.brand);
   if (existing) throw httpErr(409, `"${describeItem(existing)}" already exists in the inventory. Use "Approve as existing" to link the supplier to it, or reject this request.`);
 
-  const ingredient = await insertIngredientRow(req);
+  const ingredient = await insertIngredientRow(req, lowStockAlert);
   const { error: linkErr } = await supabase.from('supplier_ingredients').insert([{
     supplier_id: req.supplier_id,
     ingredient_id: ingredient.id,
@@ -1892,6 +1884,7 @@ export const removeSupplierCatalogItemForUser = async (user, ingredientId) => {
     .delete()
     .match({ supplier_id: supplierId, ingredient_id: ingredientId });
   if (delErr) throw delErr;
+  await syncIngredientCostFromSuppliers(ingredientId);
 
   return {
     supplier_id: supplierId,

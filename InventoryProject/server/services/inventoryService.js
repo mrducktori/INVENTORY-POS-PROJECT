@@ -1,7 +1,7 @@
 import { supabase } from "../config/supabaseClient.js";
 import { getArchiveTimestampsMap, getDaysSinceArchived, invalidateArchiveMap } from "../utils/archiveHelper.js";
 import { checkCompositeDuplicate } from "../utils/stringHelper.js";
-import { LIMITS, validateNumberBound, validateTextLength } from "../utils/validationHelper.js";
+import { LIMITS, validateNumberBound, validateTextLength, validatePurchaseUnit } from "../utils/validationHelper.js";
 import { invalidateCmsCache } from "./cmsService.js";
 import * as batchService from "./batchService.js";
 import { getIngredientReorderPlan, getProductReorderPlan } from "./forecastService.js";
@@ -34,7 +34,8 @@ export const getIngredients = async ({ includeArchived = false } = {}) => {
     });
   }
 
-  return await batchService.enrichIngredientsWithBatches(rows);
+  const locked = await getCostLockedIngredientIds();
+  return (await batchService.enrichIngredientsWithBatches(rows)).map((r) => ({ ...r, cost_from_supplier: locked.has(String(r.id)) }));
 };
 
 export const getIngredientById = async (id) => {
@@ -46,7 +47,7 @@ export const getIngredientById = async (id) => {
 
   if (error) throw error;
   const [enriched] = await batchService.enrichIngredientsWithBatches([data]);
-  return enriched;
+  return { ...enriched, cost_from_supplier: (await getCostLockedIngredientIds()).has(String(id)) };
 };
 
 const validateIngredientInput = (payload, { isUpdate = false } = {}) => {
@@ -178,6 +179,32 @@ const assertNoIngredientDuplicate = async ({ name, category, brand, excludeId = 
 // unit_cost column is written as 0 when no real cost is known (never an invented default).
 const computeUnitCost = (ing) => resolveUnitCost(ing) ?? 0;
 
+// Materials any supplier prices (> 0): their cost follows the supplier price, so the shop does not edit it.
+export const getCostLockedIngredientIds = async () => {
+  const { data, error } = await supabase.from('supplier_ingredients').select('ingredient_id').gt('default_price', 0);
+  if (error) throw error;
+  return new Set((data || []).map((r) => String(r.ingredient_id)));
+};
+
+/** Sets the material's cost from its cheapest linked supplier price per base unit. No-op when no supplier prices it. */
+export const syncIngredientCostFromSuppliers = async (ingredientId) => {
+  const [{ data: rows, error }, { data: ing, error: ingErr }] = await Promise.all([
+    supabase.from('supplier_ingredients').select('default_price, default_conversion_factor').eq('ingredient_id', ingredientId).gt('default_price', 0),
+    supabase.from('ingredients').select('conversion_factor').eq('id', ingredientId).maybeSingle()
+  ]);
+  if (error) throw error;
+  if (ingErr) throw ingErr;
+  if (!rows?.length || !ing) return;
+  const perUnit = rows.map((r) => Number(r.default_price) / (Number(r.default_conversion_factor) > 0 ? Number(r.default_conversion_factor) : 1));
+  const unitCost = Math.round(Math.min(...perUnit) * 10000) / 10000;
+  const factor = Number(ing.conversion_factor) > 0 ? Number(ing.conversion_factor) : 1;
+  const { error: upErr } = await supabase
+    .from('ingredients')
+    .update({ unit_cost: unitCost, cost_per_purchase_unit: Math.round(unitCost * factor * 100) / 100 })
+    .eq('id', ingredientId);
+  if (upErr) throw upErr;
+};
+
 export const createIngredient = async ({
   name,
   unit,
@@ -244,7 +271,7 @@ export const createIngredient = async ({
     // Stock starts at 0; the opening amount is added below as a batch (the trigger keeps the total).
     stock_quantity: 0,
     low_stock_alert: validated.low_stock_alert,
-    purchase_unit: purchase_unit || 'Unit',
+    purchase_unit: validatePurchaseUnit(purchase_unit || 'Unit'),
     conversion_factor: validated.conversion_factor,
     cost_per_purchase_unit: validated.cost_per_purchase_unit,
     unit_cost: computedUnitCost,
@@ -324,8 +351,20 @@ export const updateIngredient = async (id, { name, brand, unit, category, low_st
   if (validated.category !== undefined) updatePayload.category = validated.category;
   if (validated.brand !== undefined) updatePayload.brand = validated.brand;
 
+  // A supplier-priced material's cost comes from the supplier; ignore any cost the shop sends.
+  const costLocked = (await getCostLockedIngredientIds()).has(String(id));
+  if (costLocked) {
+    validated.cost_per_purchase_unit = undefined;
+    validated.unit_cost = undefined;
+  }
+
   // Purchase-order defaults, when provided, also keep unit_cost in sync.
-  if (purchase_unit !== undefined) updatePayload.purchase_unit = purchase_unit;
+  if (purchase_unit !== undefined) {
+    const { data: cur } = await supabase.from("ingredients").select("purchase_unit").eq("id", id).maybeSingle();
+    // Only a changed value is validated, so a legacy bad unit does not block saving the other fields.
+    const unchanged = String(purchase_unit ?? '').trim() === String(cur?.purchase_unit ?? '').trim();
+    updatePayload.purchase_unit = unchanged ? purchase_unit : validatePurchaseUnit(purchase_unit);
+  }
   if (validated.conversion_factor !== undefined) updatePayload.conversion_factor = validated.conversion_factor;
   if (validated.cost_per_purchase_unit !== undefined) updatePayload.cost_per_purchase_unit = validated.cost_per_purchase_unit;
   if (validated.cost_per_purchase_unit !== undefined || validated.conversion_factor !== undefined || validated.unit_cost !== undefined) {
@@ -360,6 +399,9 @@ export const updateIngredient = async (id, { name, brand, unit, category, low_st
     }
     throw error;
   }
+
+  // A changed yield would skew the unit cost derived above, so recompute it from the supplier price.
+  if (costLocked) await syncIngredientCostFromSuppliers(id);
 
   if (is_perishable !== undefined || (default_shelf_life_days !== undefined && default_shelf_life_days !== null && default_shelf_life_days !== '')) {
     await batchService.setIngredientPerishability(id, {

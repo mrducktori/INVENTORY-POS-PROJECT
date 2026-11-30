@@ -1,7 +1,8 @@
 import * as purchasingService from "../services/purchasingService.js";
 import { logAudit } from "../utils/auditHelper.js";
 import { invalidateAnalyticsCache } from "../routes/analytics.js";
-import { LIMITS, validateNumberBound } from "../utils/validationHelper.js";
+import { LIMITS, validateNumberBound, validatePurchaseUnit } from "../utils/validationHelper.js";
+import { syncIngredientCostFromSuppliers } from "../services/inventoryService.js";
 import { getManilaDateOnly } from "../utils/dateUtils.js";
 
 export const getSuppliers = async (req, res) => {
@@ -477,7 +478,12 @@ export const approveMaterialRequest = async (req, res) => {
     if (existingId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(existingId))) {
       return res.status(400).json({ error: 'Invalid existing_ingredient_id format.' });
     }
-    const result = await purchasingService.approveMaterialRequest(req.params.id, existingId);
+    // Optional alert level for a brand-new material (suppliers cannot know the shop's threshold; blank = 0 = not set yet).
+    const alertRaw = req.body?.low_stock_alert;
+    const lowStockAlert = alertRaw === undefined || alertRaw === null || alertRaw === ''
+      ? 0
+      : validateNumberBound(alertRaw, { label: 'Low stock alert', min: LIMITS.THRESHOLD_MIN, max: LIMITS.THRESHOLD_MAX });
+    const result = await purchasingService.approveMaterialRequest(req.params.id, existingId, lowStockAlert);
     await logAudit('SUPPLIER_MATERIAL_APPROVED', req.user.id, {
       supplier_id: result.request.supplier_id,
       supplier_name: result.request.supplier_name,
@@ -571,14 +577,16 @@ export const updateSupplierOwnCatalog = async (req, res) => {
         min: LIMITS.PURCHASE_COST_MIN,
         max: LIMITS.PURCHASE_COST_MAX
       });
-      const convFactor = Number(existing.default_conversion_factor) || 1;
+      // Only a changed unit is validated, so a legacy bad unit does not block a price update.
+      const unitCandidate = String(item.default_purchase_unit || item.purchase_unit || existing.default_purchase_unit || 'Unit').trim();
+      if (unitCandidate.toLowerCase() !== String(existing.default_purchase_unit || '').trim().toLowerCase()) validatePurchaseUnit(unitCandidate);
 
-      validatedItems.push({ item, existing, newPrice, convFactor });
+      validatedItems.push({ item, existing, newPrice });
     }
 
     const priceChanges = [];
 
-    for (const { item, existing, newPrice, convFactor } of validatedItems) {
+    for (const { item, existing, newPrice } of validatedItems) {
       const oldPrice = parseFloat(existing.default_price) || 0;
 
       const oldUnit = String(existing.default_purchase_unit || '').trim();
@@ -608,17 +616,8 @@ export const updateSupplierOwnCatalog = async (req, res) => {
         .match({ supplier_id: supplierId, ingredient_id: item.ingredient_id });
       if (upErr) throw upErr;
 
-      // Sync the ingredient's cost_per_purchase_unit and unit_cost using the cafe's existing conversion_factor
-      if (newPrice > 0) {
-        const unitCost = Math.round((newPrice / convFactor) * 10000) / 10000;
-        await supabase
-          .from('ingredients')
-          .update({
-            cost_per_purchase_unit: newPrice,
-            unit_cost: unitCost
-          })
-          .eq('id', item.ingredient_id);
-      }
+      // The shop's cost follows the cheapest linked supplier price (not just the last supplier to save).
+      await syncIngredientCostFromSuppliers(item.ingredient_id);
     }
 
     const { data: supplierInfo } = await supabase

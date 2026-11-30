@@ -343,6 +343,10 @@ export const useManageRawMaterials = () => {
       setMessage('Error: Purchase unit must be 40 characters or less.');
       return;
     }
+    if (trimmedPurchaseUnit !== String(selectedIngredient.purchase_unit || 'Unit').trim() && !/[A-Za-z]/.test(trimmedPurchaseUnit)) {
+      setMessage('Error: Purchase unit must be a unit name such as "Bag" or "1 kg Pack", not just a number.');
+      return;
+    }
 
     const alertCheck = validateAmountInput(editAlert, {
       label: 'Low stock alert',
@@ -422,7 +426,7 @@ export const useManageRawMaterials = () => {
         stock_quantity: parseFloat(editQuantity) || 0,
         purchase_unit: trimmedPurchaseUnit || 'Unit',
         conversion_factor: factorCheck.numericValue,
-        cost_per_purchase_unit: costCheck.numericValue,
+        ...(selectedIngredient.cost_from_supplier ? {} : { cost_per_purchase_unit: costCheck.numericValue }),
         is_perishable: isPerishable,
         default_shelf_life_days: shelfLifeDays,
         force_update: forceUpdate

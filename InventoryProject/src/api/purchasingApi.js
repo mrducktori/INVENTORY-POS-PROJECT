@@ -156,10 +156,10 @@ export async function getMaterialRequests() {
 }
 
 /** existingIngredientId: link the supplier to a raw material the shop already has instead of creating a new one. */
-export async function approveMaterialRequest(id, existingIngredientId = null) {
+export async function approveMaterialRequest(id, existingIngredientId = null, lowStockAlert = '') {
   return apiCall(`/purchasing/material-requests/${encodeURIComponent(id)}/approve`, {
     method: "POST",
-    body: JSON.stringify({ existing_ingredient_id: existingIngredientId })
+    body: JSON.stringify({ existing_ingredient_id: existingIngredientId, ...(lowStockAlert !== '' && { low_stock_alert: Number(lowStockAlert) }) })
   });
 }
 

@@ -70,6 +70,9 @@ const ManageRawMaterials = () => {
   const [modifyItemsPerPage, setModifyItemsPerPage] = useState(12);
 
   const [isCategoriesModalOpen, setIsCategoriesModalOpen] = useState(false);
+  const [noAlertOnly, setNoAlertOnly] = useState(false);
+  const hasNoAlert = (i) => !i.is_archived && !(Number(i.low_stock_alert) > 0);
+  const noAlertCount = useMemo(() => ingredients.filter(hasNoAlert).length, [ingredients]);
 
   const archivedRawMaterialsList = useMemo(() => {
     return ingredients.filter(i => i.is_archived);
@@ -81,9 +84,9 @@ const ManageRawMaterials = () => {
       const matchSearch = !term || (i.name || '').toLowerCase().includes(term) || (i.brand || '').toLowerCase().includes(term) || (i.category || '').toLowerCase().includes(term);
       const matchStatus = statusFilter === 'ALL' ? true : statusFilter === 'ACTIVE' ? !i.is_archived : i.is_archived;
       const matchCategory = categoryFilter === 'ALL' ? true : i.category === categoryFilter;
-      return matchSearch && matchStatus && matchCategory;
+      return matchSearch && matchStatus && matchCategory && (!noAlertOnly || hasNoAlert(i));
     });
-  }, [ingredients, searchTerm, statusFilter, categoryFilter]);
+  }, [ingredients, searchTerm, statusFilter, categoryFilter, noAlertOnly]);
 
   const handleSearchChange = (val) => {
     setSearchTerm(val);
@@ -353,6 +356,14 @@ const ManageRawMaterials = () => {
               </div>
             </div>
 
+            {(noAlertCount > 0 || noAlertOnly) && (
+              <div className="px-5 py-2.5 bg-amber-50 border-b border-amber-200 text-xs font-semibold text-amber-800 flex flex-wrap items-center justify-between gap-2">
+                <span>{noAlertCount} raw material{noAlertCount === 1 ? ' has' : 's have'} no low-stock alert level set, so {noAlertCount === 1 ? 'it' : 'they'} will not warn you before running out.</span>
+                <button type="button" onClick={() => { setNoAlertOnly(v => !v); setCurrentPage(1); }} className="px-2.5 py-1 rounded-lg border border-amber-300 bg-white text-amber-900 font-bold cursor-pointer">
+                  {noAlertOnly ? 'Show all' : 'Show them'}
+                </button>
+              </div>
+            )}
             <div className="p-0">
               {loading ? (
                 <div className="p-8 text-center text-gray-500 font-medium">Loading...</div>
@@ -399,7 +410,10 @@ const ManageRawMaterials = () => {
                                 <ExpiryLevelBadge level={i.expiry_level} title={expiringTitle(i)} />
                               </div>
                             </td>
-                            <td className="px-3.5 py-3.5 text-sm text-gray-500">{formatQuantity(i.low_stock_alert, i.unit)}</td>
+                            <td className="px-3.5 py-3.5 text-sm text-gray-500">
+                              {formatQuantity(i.low_stock_alert, i.unit)}
+                              {hasNoAlert(i) && <span className="ml-2 inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">No alert level</span>}
+                            </td>
                             <td className="px-3.5 py-3.5">
                               <span className={`inline-flex px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider ${
                                 i.stock_quantity <= 0 ? 'bg-red-50 text-red-700 border border-red-200' :
@@ -830,8 +844,12 @@ const ManageRawMaterials = () => {
                         placeholder="₱0.00"
                         value={editCost}
                         onChange={e => setEditCost(e.target.value)}
-                        className="w-full px-4 py-2.5 bg-white border border-gray-300 rounded-lg text-sm md:text-base font-semibold focus:outline-none focus:border-gray-900 focus:ring-1 focus:ring-gray-900 transition-colors"
+                        disabled={!!selectedIngredient.cost_from_supplier}
+                        className={`w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm md:text-base font-semibold focus:outline-none focus:border-gray-900 focus:ring-1 focus:ring-gray-900 transition-colors ${selectedIngredient.cost_from_supplier ? 'bg-gray-100 text-gray-600 cursor-not-allowed' : 'bg-white'}`}
                       />
+                      {selectedIngredient.cost_from_supplier && (
+                        <p className="m-0 text-xs text-gray-600 mt-0.5">Follows the supplier's price (cheapest linked supplier). Edit it in the supplier catalog.</p>
+                      )}
                     </div>
                   </div>
                 </div>

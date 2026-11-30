@@ -14,6 +14,7 @@ const MaterialRequestsPanel = ({ onChanged }) => {
   const [error, setError] = useState('');
   const [rejectingId, setRejectingId] = useState(null);
   const [reason, setReason] = useState('');
+  const [alertLevels, setAlertLevels] = useState({});
 
   const load = useCallback(async () => {
     try {
@@ -100,7 +101,10 @@ const MaterialRequestsPanel = ({ onChanged }) => {
             </div>
           ) : (
             <div className="flex items-center gap-2">
-              <button type="button" disabled={busyId === r.id} onClick={() => run(r.id, () => approveMaterialRequest(r.id))} className="px-3 py-1.5 rounded-lg bg-zinc-900 text-white text-xs font-bold uppercase disabled:opacity-50 cursor-pointer border-none">
+              {matches.length === 0 && (
+                <input type="number" min="0" step="any" placeholder="Alert level" value={alertLevels[r.id] ?? ''} onChange={(e) => setAlertLevels((p) => ({ ...p, [r.id]: e.target.value }))} className="w-24 px-2 py-1.5 rounded-lg border border-zinc-300 text-xs" />
+              )}
+              <button type="button" disabled={busyId === r.id} onClick={() => run(r.id, () => approveMaterialRequest(r.id, null, alertLevels[r.id] ?? ''))} className="px-3 py-1.5 rounded-lg bg-zinc-900 text-white text-xs font-bold uppercase disabled:opacity-50 cursor-pointer border-none">
                 {busyId === r.id ? 'Working…' : 'Approve'}
               </button>
               <button type="button" disabled={busyId === r.id} onClick={() => setRejectingId(r.id)} className="px-3 py-1.5 rounded-lg border border-zinc-300 bg-white text-zinc-800 text-xs font-bold uppercase disabled:opacity-50 cursor-pointer">

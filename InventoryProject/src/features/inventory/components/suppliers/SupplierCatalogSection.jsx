@@ -173,6 +173,10 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
       setError('Purchase unit must be between 1 and 40 characters.');
       return;
     }
+    if (!/[A-Za-z]/.test(cleanUnit)) {
+      setError('Purchase unit must be a unit name such as "Bag" or "1 kg Pack", not just a number.');
+      return;
+    }
 
     let payload;
     if (addMode === 'EXISTING') {

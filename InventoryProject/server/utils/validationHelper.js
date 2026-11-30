@@ -53,6 +53,17 @@ export const validateNumberBound = (value, { label, min, max, allowZero = true }
   return num;
 };
 
+/** A pack unit such as "Bag" or "1 kg Pack" must contain a letter: a bare number like "750" is not a unit. */
+export const validatePurchaseUnit = (value, label = 'Purchase unit') => {
+  const unit = validateTextLength(value, { label, min: 1, max: 40, required: true });
+  if (!/[A-Za-z]/.test(unit)) {
+    const err = new Error(`${label} must be a unit name such as "Bag" or "1 kg Pack", not just a number.`);
+    err.status = 400;
+    throw err;
+  }
+  return unit;
+};
+
 /**
  * Trims and collapses whitespace in text, enforcing min/max length bounds.
  * Throws an Error with status 400 when validation fails.
