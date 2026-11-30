@@ -55,11 +55,11 @@ Redrawn from the paper's Figures 5.1 to 5.9 (same figure names and wording), wit
 |---|---|---|
 | 5.1 | Login Flowchart | Shows how users open the login page, enter their credentials, are locked out for 5 minutes after 3 failed attempts, and are sent to the dashboard for their role (Admin/Owner, Staff, Supplier, or Custom role). |
 | 5.2a | Staff Flowchart – POS Terminal (Select Function) | Shows the POS terminal functions: Point of Sale, Ongoing Orders, Order Queue, Void Sales, and Report Wastage. |
-| 5.2b | Staff Flowchart – POS Terminal (Order Taking) | Shows how staff view product information, choose size, add-ons, and sugar level, check stock, build the transaction cart, and create the order. |
+| 5.2b | Staff Flowchart – POS Terminal (Order Taking) | Shows how staff view product information, choose the cup size, lid and straw options, add-ons, and quantity, check stock, build the transaction cart, select the order type (dine-in, take-out, or delivery), and create the order. |
 | 5.2c | Staff Flowchart – POS Terminal (Ongoing Orders) | Shows how held orders are edited, paid, or cancelled. |
 | 5.2d | Staff Flowchart – POS Terminal (Payment) | Shows discounts and promos (Senior/PWD with name, ID number, and ID photo validation), cash, GCash (with receipt scanning), or split payment, confirmation, queue ticket, and receipt. |
 | 5.2e | Staff Flowchart – POS Terminal (Void Sales) | Shows how a completed paid sale is voided with Owner/Admin authorization, and how voided ingredients go to the wastage log. |
-| 5.2f | Staff Flowchart – POS Terminal (Order Queue) | Shows how Barista and Kitchen tickets are set to preparing, ready, served, or cancelled. |
+| 5.2f | Staff Flowchart – POS Terminal (Order Queue) | Shows how Barista and Kitchen tickets move from pending to preparing, ready, and served. |
 | 5.2g | Staff Flowchart – POS Terminal (Report Wastage) | Shows how wasted ingredients are recorded and deducted from stock. |
 | 5.3 | Staff Flowchart – Product Management | Shows how staff view products and recipes and send requests to add or modify a product. |
 | 5.4 | Staff Flowchart – Inventory Control | Shows how staff check raw material and product stock, low-stock and expiry alerts, and go to stock received. |
