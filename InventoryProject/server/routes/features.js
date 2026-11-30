@@ -2,6 +2,7 @@ import express from "express";
 import { requireRole } from "../middleware/authMiddleware.js";
 import { getFeatureConfig, setFeatureConfig, SWITCHABLE_FEATURES, SUB_FEATURES } from "../services/featureService.js";
 import { logAudit } from "../utils/auditHelper.js";
+import { verifyActingOwner } from "../services/posOperationsService.js";
 
 const router = express.Router(); // mounted behind requireAuth
 
@@ -21,6 +22,8 @@ router.get("/", async (req, res, next) => {
 
 router.put("/", requireRole("Owner"), async (req, res, next) => {
   try {
+    // Re-enter PIN or password on every save: this page can change what the whole shop can use.
+    await verifyActingOwner(req.user, { pin: req.body?.confirm_pin, password: req.body?.confirm_password });
     const cfg = await setFeatureConfig({ disabled: req.body?.disabled, hidden: req.body?.hidden });
     void logAudit("FEATURE_SWITCHES_UPDATED", req.user?.id ?? null, cfg);
     res.json(cfg);

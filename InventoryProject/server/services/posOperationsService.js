@@ -1278,6 +1278,31 @@ export const setManagerPin = async ({ targetUserId, pin, actingUser }) => {
   return { success: true, target_user_id: effectiveTargetId };
 };
 
+/**
+ * Re-authenticates the signed-in Owner before a sensitive Owner-only change, so a screen left open cannot be used.
+ * Their own Manager PIN is the main way; their account password is the alternative. Shares the PIN attempt limit.
+ */
+export const verifyActingOwner = async (user, { pin, password } = {}) => {
+  if (user?.role !== "Owner") throw createHttpError(403, "Only the Owner can do this.");
+  const rateKey = `owner:${user.id}`;
+  if (String(pin ?? "").trim()) {
+    const approval = await verifyManagerPin(pin, rateKey);
+    if (String(approval.approved_by_id) !== String(user.id)) {
+      throw createHttpError(403, "That PIN belongs to someone else. Enter your own Manager PIN.");
+    }
+    return;
+  }
+  if (!password) throw createHttpError(403, "Enter your Manager PIN or your password to confirm.");
+  checkPinRateLimit(rateKey);
+  recordPinFailure(rateKey); // reserved before the slow compare, like verifyManagerPin
+  const { data, error } = await supabase.from("users").select("password_hash").eq("id", user.id).maybeSingle();
+  if (error) throw error;
+  if (!data?.password_hash || !(await bcrypt.compare(String(password), data.password_hash))) {
+    throw createHttpError(403, "Incorrect password.");
+  }
+  clearPinFailures(rateKey);
+};
+
 export const verifyManagerPin = async (pin, rateKey = "global") => {
   // Reserve this attempt BEFORE any `await`. checkPinRateLimit+recordPinFailure both run
   // synchronously back-to-back, so a burst of parallel guesses can't all read a stale count
