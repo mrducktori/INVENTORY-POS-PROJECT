@@ -19,6 +19,27 @@ The sections further down ("System Review Handoff (2026-11-24)") are the older r
 4. The test accounts `owner` and `miki` use a weak password and were used against the real database: change them before the demo.
 5. Decide: the old `.playwright-mcp` screenshots (GCash/Maya payment details) are in pushed git history (commit `1228d5c`); removing them needs a history rewrite + force push — only with the owner's explicit OK.
 
+## Before client delivery (ranked; none of these verified, hosting/repo visibility/backups not checked)
+Quick and protective, do first:
+1. Change the weak `owner` / `miki` passwords (see manual step 4).
+2. Commit the SQL migrations (`docs/database/*` is gitignored; they hold no secrets) so the DB can be rebuilt or upgraded by someone other than the owner.
+3. Give the client a separate clean production database + its own keys; keep the dev DB (seeded history + test data) away from their real sales.
+4. If the repo is public, treat the payment details in commit `1228d5c` as exposed (see manual step 5).
+
+Before real use:
+5. Run a full fake day with the client: real checkouts, voids, supplier screens, ID-photo upload; write down what breaks.
+6. Senior/PWD ID photos are personal data (Philippine Data Privacy Act); old ones sit in the public `cms-images` bucket: migrate to private `pos-proofs`.
+7. Ask the client/accountant whether a custom POS is acceptable under BIR rules for receipts (POS registration).
+8. Confirm Supabase backups are on for the client's plan and test a restore.
+9. Agree what the cafe does when the internet drops (this POS needs a connection).
+
+Soon after:
+10. Single server instance only: several features keep JSON in one DB row guarded by in-process locks; two instances could lose updates.
+11. No error alerting yet: add a simple notification for server errors.
+12. Handover: one-page Owner guide (roles, password reset, who to call) + written agreement on hosting cost and support.
+
+Small known gaps from the last round: the no-alert banner count ignores search/category filters; the "Show them" toggle also narrows the Modify tab but only shows in the Add tab; the dark third raw-material list view (~line 498 of ManageRawMaterials.jsx) lacks the brand; retype Matcha Blend Base's purchase unit ("750"); a supplier catalog add uses the material's own yield, not the supplier's pack yield; optional g-per-ml density conversion not built.
+
 ## Still to do
 Needs an owner decision:
 - Migrate old Senior/PWD ID photos from the public `cms-images` bucket to private `pos-proofs` (write the script, show it first, do not run without a go-ahead).
@@ -38,6 +59,27 @@ Forecasting follow-ups:
 - Real data oddity: daily sales were ~100/day until 2026-11-23, then a flat 18/day since 11-24. Find out if real before judging any forecast accuracy.
 - The widened nightly Gemini range has not run yet; `forecast_insights.ai_factor` stores each AI factor so with-AI vs without-AI can be scored after a few weeks.
 - On three healthy past windows Gemini, the engine and the 4-week average were within a few points of each other (~73–80% weekly accuracy) — no method clearly won. StatsForecast/Prophet (needs a Python service) was NOT built; only revisit if a real gap shows up and hosting allows a second service.
+
+## Security/scalability audit (pasted 2026-11-30, NOT verified against code yet — check each before fixing)
+Critical/High:
+1. `npm audit fix` in `InventoryProject/server`: proxy-addr (Critical, IP spoofing; affects `trust proxy`, `rateLimiter.js`, login lockout), body-parser (High DoS), ip-address + qs (Moderate). Then re-run the 65 server tests.
+2. Missing `requirePermission`/`requireFeature` on reads: `routes/users.js` GET `/` and `/shifts` (~L430); `routes/inventory.js` GET `/ingredients`, `/ingredients/:id`, `/low-stock-alerts`, `/reorder-plan`, `/product-reorder-plan`, `/batches`, `/expiry-alerts`; `routes/purchasing.js` GET `/suppliers`, `/price-updates`; `routes/requests.js` GET `/`, `/pending`, `/stats`, POST `/` (also no `validateTextLength` on type/details; scope GET to `req.user.id` for non-Admin/Owner). Caution: cashiers/POS may legitimately need some of these reads (ingredients for POS?) — check callers first.
+3. Unbounded single-row JSON stores in `cms_content` (`pos_sale_metadata_store`, `pos_voids_refunds_store`, `po_item_expiries_store`, `recipe_size_overrides_store`); `pos_sale_metadata_store` is fully parsed on every `GET /api/sales`, X-reading, void. Process-local locks (same as "single instance" item 10 above). Fix = move to relational tables (`sale_payments`, `sale_voids`, `sales.order_type`, `purchase_order_items.expiry_date/batch_code`) — big; needs SQL, show first.
+4. Checkout not atomic (`posService.createSale` parallel inserts + JS rollback; `process_pos_checkout` RPC drafted, not wired) and e-wallet reference race (same as the "GCash reference" small build above; fix with a DB unique index or lock — offer the SQL, don't run it).
+Medium:
+5. `cmsService.validateCmsImageUpload` (L223-245) trusts client mimeType/extension; add magic-byte check (PNG/JPEG/WEBP/GIF/ICO) + decoded size cap like `ocrService.validateImageInput`. Used by `/api/cms/upload-image` and `/api/pos/upload-proof`.
+6. JWT in `localStorage` (`src/api/client.js`, `authApi.js`) — httpOnly cookie migration needs CSRF + cross-domain (Vercel+Render) setup; probably "document as known risk".
+7. `hasCurrentSessionIdCol` in `authMiddleware.js`/`routes/auth.js` flips false permanently on a transient schema-cache error → single-session + inactivity checks off until restart. Remove downgrade or re-check periodically.
+8. In-memory `loginAttempts`/`pinFailureBuckets` (lost on restart, no pruning, IP-rotation resets lockout, login 401 returns `attemptsLeft`); manager PIN allows 4 digits and `verifyManagerPin` tries all Owner/Admin hashes (`posOperationsService.js` ~L1218-1349). Fix: drop `attemptsLeft`, prune buckets, 6-8 digit PIN or bind PIN to a manager id.
+9. Helmet default CSP blocks Google Fonts + `*.supabase.co` images if Express serves `dist/` (monolithic/cPanel). Set explicit CSP directives.
+Low:
+10. Cash `amount_received` capped at 100,000 (`validateNumberBound`) though totals can exceed it.
+11. `updatePosSettings` writes `{rate_percent,...}` objects into `discount_presets.SENIOR/PWD` instead of numeric `senior_rate`/`pwd_rate` (self-heals on read).
+12. `PUT /api/users/:id`: nonexistent id -> 500 (PGRST116) instead of 404; no `validateTextLength`/format check on name/username in POST/PUT.
+13. Unused `src/config/supabaseClient.js` + `@supabase/supabase-js` dep; confirm `phase8_rls_lockdown.sql` is applied so the anon key can't bypass the API.
+14. CORS allows no-Origin requests and still lists legacy `x-user-id` header (`server.js`).
+
+Suggested order: 1 (one command) -> 7, 12, 10, 11, 14 (tiny) -> 2, 5, 8 -> 9 -> 4 (needs owner OK on SQL) -> 3/6 (document as known limits unless client needs scale).
 
 ## Working notes for the next session
 - Windows + CRLF files: prefer single-line Edit anchors; multi-line replace scripts must normalise line endings (see how earlier patches did it).

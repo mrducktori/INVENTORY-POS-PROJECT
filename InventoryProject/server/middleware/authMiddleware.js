@@ -6,7 +6,6 @@ import jwt from 'jsonwebtoken';
 // do not trigger 8-12 redundant database round-trips to `users` for the same JWT.
 const userAuthCache = new Map();
 const AUTH_CACHE_TTL_MS = 20 * 1000;
-let hasCurrentSessionIdCol = true;
 
 // Server-side activity tracker: maps userId -> last active timestamp (ms)
 export const SESSION_INACTIVITY_TIMEOUT_MS = 2 * 60 * 60 * 1000;
@@ -42,7 +41,7 @@ export const invalidateUserAuthCache = (userId) => {
  * and writes a LOGOUT (Inactivity timeout) audit log.
  */
 export const reapInactiveUserSessions = async (force = false) => {
-  if (!hasCurrentSessionIdCol) return;
+
   const now = Date.now();
   if (!force && now - lastReapCheckAt < 30000) return;
   if (reapInFlight) return reapInFlight;
@@ -149,9 +148,7 @@ export const requireAuth = async (req, res, next) => {
     if (cached && now - cached.timestamp < AUTH_CACHE_TTL_MS) {
       data = cached.data;
     } else {
-      const selectCols = hasCurrentSessionIdCol
-        ? 'id, name, username, role, status, permissions, current_session_id'
-        : 'id, name, username, role, status, permissions';
+      const selectCols = 'id, name, username, role, status, permissions, current_session_id';
 
       const queryRes = await supabase
         .from('users')
@@ -164,7 +161,7 @@ export const requireAuth = async (req, res, next) => {
 
       // Fallback if current_session_id is not yet in PostgREST schema cache
       if (error && error.message && error.message.includes('current_session_id')) {
-        hasCurrentSessionIdCol = false;
+
         const fallback = await supabase
           .from('users')
           .select('id, name, username, role, status, permissions')

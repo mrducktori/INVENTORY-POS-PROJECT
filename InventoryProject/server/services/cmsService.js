@@ -137,8 +137,8 @@ export const validateCmsImageUpload = ({ fileName, mimeType, base64Data }) => {
     }
   }
 
-  const resolvedMime = String(mimeType || "image/png").split(";")[0].trim().toLowerCase();
-  if (!ALLOWED_IMAGE_MIME_TYPES.has(resolvedMime)) {
+  const claimedMime = String(mimeType || "image/png").split(";")[0].trim().toLowerCase();
+  if (!ALLOWED_IMAGE_MIME_TYPES.has(claimedMime)) {
     const err = new Error("Unsupported image MIME type. Only JPG, PNG, WEBP, GIF, or ICO images are allowed.");
     err.status = 400;
     throw err;
@@ -160,12 +160,27 @@ export const validateCmsImageUpload = ({ fileName, mimeType, base64Data }) => {
     throw err;
   }
 
-  const headText = buffer.subarray(0, 256).toString("utf8").trimStart().toLowerCase();
-  if (headText.startsWith("<svg") || headText.startsWith("<?xml") || headText.startsWith("<!doctype") || headText.startsWith("<html")) {
-    const err = new Error("SVG and HTML/XML uploads are not allowed.");
+  if (buffer.length > 8 * 1024 * 1024) {
+    const err = new Error("Image exceeds the 8MB maximum.");
     err.status = 400;
     throw err;
   }
+
+  // The real type comes from the file's magic bytes; the client's MIME/extension are not trusted.
+  const ascii = (from, to) => buffer.toString("ascii", from, to);
+  const detectedMime =
+    buffer[0] === 0x89 && ascii(1, 4) === "PNG" ? "image/png"
+    : buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff ? "image/jpeg"
+    : ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP" ? "image/webp"
+    : ascii(0, 4) === "GIF8" ? "image/gif"
+    : buffer[0] === 0 && buffer[1] === 0 && buffer[2] === 1 && buffer[3] === 0 ? "image/x-icon"
+    : null;
+  if (!detectedMime) {
+    const err = new Error("File is not a valid PNG, JPEG, WEBP, GIF or ICO image.");
+    err.status = 400;
+    throw err;
+  }
+  const resolvedMime = detectedMime;
 
   return { resolvedMime, buffer };
 };

@@ -53,7 +53,7 @@ async function requireOwnPassword(req, res, next) {
 }
 
 // Get all users — requires internal café role
-router.get('/', requireAuth, requireRole('Owner', 'Admin', 'Staff', 'Custom'), async (req, res) => {
+router.get('/', requireAuth, requireRole('Owner', 'Admin'), async (req, res) => {
   try {
     await reapInactiveUserSessions(false);
 
@@ -91,6 +91,9 @@ router.post('/', requireAuth, requireRole('Admin', 'Owner'), userManagementLimit
     const { name, username, password, role, supplier_id, permissions, custom_role_name } = req.body;
     if (!name || !username || !password || !role) {
       return res.status(400).json({ error: 'All fields required' });
+    }
+    if (String(name).trim().length > 100 || !/^[A-Za-z0-9._-]{3,50}$/.test(String(username).trim())) {
+      return res.status(400).json({ error: 'Name must be under 100 characters; username must be 3-50 letters, numbers, dots, dashes or underscores.' });
     }
 
     if (!ALLOWED_ROLES.includes(role)) {
@@ -307,6 +310,9 @@ router.put('/:id', requireAuth, requireRole('Admin', 'Owner'), userManagementLim
     if (!name || !username || !role) {
       return res.status(400).json({ error: 'Name, username, and role are required' });
     }
+    if (String(name).trim().length > 100 || !/^[A-Za-z0-9._-]{3,50}$/.test(String(username).trim())) {
+      return res.status(400).json({ error: 'Name must be under 100 characters; username must be 3-50 letters, numbers, dots, dashes or underscores.' });
+    }
 
     if (!ALLOWED_ROLES.includes(role)) {
       return res.status(400).json({ error: `Invalid role. Must be one of: ${ALLOWED_ROLES.join(', ')}` });
@@ -324,7 +330,8 @@ router.put('/:id', requireAuth, requireRole('Admin', 'Owner'), userManagementLim
       .from('users')
       .select('role, status, permissions')
       .eq('id', req.params.id)
-      .single();
+      .maybeSingle();
+    if (!existingTarget) return res.status(404).json({ error: 'User not found' });
 
     if (blocksPrivilegedChange(req.user, req.params.id, existingTarget?.role, role)) {
       return res.status(403).json({ error: PRIVILEGED_ERROR });
@@ -427,7 +434,7 @@ router.put('/:id', requireAuth, requireRole('Admin', 'Owner'), userManagementLim
 let hasEmployeeShiftsTable = null;
 
 // Get employee shifts for a given date — requires internal café role
-router.get('/shifts', requireAuth, requireRole('Owner', 'Admin', 'Staff', 'Custom'), async (req, res) => {
+router.get('/shifts', requireAuth, requireRole('Owner', 'Admin'), async (req, res) => {
   try {
     const date = req.query.date || getManilaDateOnly();
 

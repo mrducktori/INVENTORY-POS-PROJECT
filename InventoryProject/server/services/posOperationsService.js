@@ -509,11 +509,7 @@ export const updatePosSettings = async (payload, actingUser) => {
       for (const id of ["SENIOR", "PWD"]) {
         const row = currentStatMap.get(id);
         if (row) {
-          normalized.discount_presets[id] = {
-            rate_percent: row.rate_percent,
-            requires_id: row.requires_id,
-            vat_exempt: row.vat_exempt
-          };
+          normalized.discount_presets[`${id.toLowerCase()}_rate`] = Math.round((row.rate_percent / 100) * 10000) / 10000;
         }
       }
     }
@@ -968,9 +964,9 @@ export const validateAndNormalizePayments = ({
   const received = validateNumberBound(amount_received, {
     label: "Cash received",
     min: 0,
-    max: 100000
+    max: 1000000
   });
-  const maxCash = Math.min(100000, Math.max(targetTotal + 5000, 50000));
+  const maxCash = Math.min(1000000, Math.max(targetTotal + 5000, 50000));
   if (received + 0.01 < targetTotal) {
     throw createHttpError(400, "Cash received must be greater than or equal to total.");
   }
@@ -1173,6 +1169,9 @@ export const checkPinRateLimit = (rateKey = "global", now = Date.now()) => {
 };
 
 export const recordPinFailure = (rateKey = "global", now = Date.now()) => {
+  if (pinFailureBuckets.size > 1000) {
+    for (const [k, b] of pinFailureBuckets) if (now - b.firstAttemptAt > PIN_WINDOW_MS) pinFailureBuckets.delete(k);
+  }
   const bucket = pinFailureBuckets.get(rateKey);
   if (!bucket || now - bucket.firstAttemptAt > PIN_WINDOW_MS) {
     pinFailureBuckets.set(rateKey, { count: 1, firstAttemptAt: now });

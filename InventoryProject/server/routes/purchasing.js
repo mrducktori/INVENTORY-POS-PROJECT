@@ -8,8 +8,8 @@ const router = express.Router();
 const requireCafeRole = requireRole("Owner", "Admin", "Staff", "Custom");
 const requirePoFeature = requireFeature("PurchaseOrders");
 
-router.get("/suppliers", requireAuth, requireCafeRole, purchasingController.getSuppliers);
-router.get("/price-updates", requireAuth, requireCafeRole, purchasingController.getSupplierPriceUpdates);
+router.get("/suppliers", requireAuth, requireCafeRole, requirePermission("ManageSuppliers", "PurchaseOrders", "Forecasting"), purchasingController.getSuppliers);
+router.get("/price-updates", requireAuth, requireCafeRole, requirePermission("ManageSuppliers", "PurchaseOrders", "Dashboard"), purchasingController.getSupplierPriceUpdates);
 router.post("/suppliers", requireAuth, requireCafeRole, requireFeature("ManageSuppliers"), requirePermission("ManageSuppliers"), purchasingController.createSupplier);
 router.post("/suppliers/:id/acknowledge-prices", requireAuth, requireRole("Owner", "Admin", "Custom"), requireFeature("ManageSuppliers"), requirePermission("ManageSuppliers"), purchasingController.acknowledgeSupplierPriceUpdates);
 router.put("/suppliers/:id", requireAuth, requireCafeRole, requireFeature("ManageSuppliers"), requirePermission("ManageSuppliers"), purchasingController.updateSupplier);
