@@ -1,3 +1,53 @@
+# CURRENT STATE (updated 2026-11-30) — read this first
+
+Branch `Trying-something-wierd`. Everything below is committed; the last commit (`c952099`) is **not pushed** yet.
+The sections further down ("System Review Handoff (2026-11-24)") are the older review, kept for history; many of its items were fixed since.
+
+## Done this round (newest first)
+- `c952099` Supplier-requested NEW raw materials need shop approval. Stored in a `cms_content` JSON store (`supplier_material_requests_store`, no schema change). Owner/Admin/Custom(with ManageRawMaterials) approve/reject in a panel at the top of Manage Suppliers; suppliers see status + can withdraw. Routes: `/purchasing/material-requests*`, `/purchasing/my-catalog/requests/:id`. Audit events `SUPPLIER_MATERIAL_*`.
+- `285fa63` `/my-catalog*` routes gated by the Purchase Orders switch; `.playwright-mcp/` untracked + ignored.
+- `b4fa7c1` Forecasting: per-day seasonal factor averaged over up to 3 past years (old method repeated one identical week); nightly Gemini adjustment range widened to 0.8–1.25 with weekly totals as context; new Owner/Admin "AI forecast test" panel (Gemini code-execution vs engine vs 4-week average, scored on the last 14 days); daily-sales loading is parallel (cold forecast load ~29 s -> ~6 s).
+- Earlier: server-enforced feature switches + per-role hide (Owner can now hide for themselves too) + sub-feature switches, owner-configurable payment methods (CASH/GCASH/MAYA/QRPH/CARD), private `pos-proofs` bucket for Senior/PWD ID photos (auto-created by the server), GCash reference reuse check, idempotent checkout, void audit trail.
+- Verified in a browser as Admin and Owner: feature switches/hide, payment methods tab (Admin read-only), cashier payment form, Senior/PWD name+ID validation, GCash reference paste, forecast test panel, material-request review panel. 65/65 server tests pass, `vite build` OK, eslint = 4 old errors (`routes/products.js:47`, `services/ocrService.js:564,567`).
+
+## Owner manual steps (not done by code)
+1. Set `SUPABASE_SERVICE_ROLE_KEY` on every server deployment (server refuses to start without it).
+2. Private Storage bucket `pos-proofs`: the server now auto-creates it; needs the service-role key to have storage permission.
+3. Optional SQL, run by hand in Supabase: `docs/database/phase11_defense_revisions.sql`, and `phase12_drop_nav_prefs.sql` (only after the new server is deployed). **Both are gitignored** (`.gitignore` ignores `InventoryProject/docs/database/*`), so they only exist on the owner's laptop.
+4. The test accounts `owner` and `miki` use a weak password and were used against the real database: change them before the demo.
+5. Decide: the old `.playwright-mcp` screenshots (GCash/Maya payment details) are in pushed git history (commit `1228d5c`); removing them needs a history rewrite + force push — only with the owner's explicit OK.
+
+## Still to do
+Needs an owner decision:
+- Migrate old Senior/PWD ID photos from the public `cms-images` bucket to private `pos-proofs` (write the script, show it first, do not run without a go-ahead).
+- Should Admins keep editing the GCash number/QR? (Currently Owner-only; Admin sees the tab read-only.)
+- Supplier price overwrite: adding an EXISTING material to a supplier catalog still overwrites that material's stored cost (`purchasingService.addSupplierCatalogItemForUser`). Put behind approval too?
+- Name rule for Senior/PWD requires 2 words (blocks single-name customers) — relax?
+
+Small builds:
+- Alert/notification when a supplier material request arrives (today: audit log + the panel only).
+- POS Store Setup "Save Setup" shows no "Saved" confirmation (the save works).
+- GCash reference reuse is read-then-insert: a DB unique index would close the same-moment race (offer the SQL, don't run it).
+- Receipt journal payment filter is client-side over the loaded batch; split sales don't match by leg until the list returns legs.
+- Fix the 4 old eslint errors; correct the CHANGELOG (overclaims in places; missing forecasting + supplier-approval entries).
+- Race in supplier material request submit vs ingredient name check is now covered by the store lock; ingredient creation itself relies on the DB unique-name behaviour.
+
+Never verified (needs a supplier login / throwaway DB): supplier screens (request list, Withdraw/Dismiss), real checkouts, voids, the ID-photo upload against the private bucket, Owner "hide for myself" checkbox in the browser. Gemini's other changes in commits `9e0c252`, `eba81b3`, `1228d5c` (per-cup recipes, product modals) were not reviewed beyond the supplier catalog code.
+
+Forecasting follow-ups:
+- Real data oddity: daily sales were ~100/day until 2026-11-23, then a flat 18/day since 11-24. Find out if real before judging any forecast accuracy.
+- The widened nightly Gemini range has not run yet; `forecast_insights.ai_factor` stores each AI factor so with-AI vs without-AI can be scored after a few weeks.
+- On three healthy past windows Gemini, the engine and the 4-week average were within a few points of each other (~73–80% weekly accuracy) — no method clearly won. StatsForecast/Prophet (needs a Python service) was NOT built; only revisit if a real gap shows up and hosting allows a second service.
+
+## Working notes for the next session
+- Windows + CRLF files: prefer single-line Edit anchors; multi-line replace scripts must normalise line endings (see how earlier patches did it).
+- One session per account: logging in via curl signs the browser out.
+- Servers: `node server/server.js` (port 5000) and `npx vite --port 5173`; staff login page is `/coftealoginpageforstaff`; dashboard pages open via hash e.g. `#POS`, `#Forecasting`, `#ManageSuppliers`, `#FeatureSwitches`.
+- Subagents: user wants sonnet/haiku only, never Opus subagents (see memory).
+- The dev database mixes seeded history (2023–2026) with a tiny recent live stretch; tests against it must clean up after themselves.
+
+---
+
 # System Review Handoff (2026-11-24)
 
 Branch: `Trying-something-wierd` (main: `B1`). Working tree was clean at start.
