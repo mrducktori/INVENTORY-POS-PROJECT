@@ -102,3 +102,13 @@ test("payments: GCash reference typed with spaces is accepted and stored without
   const r = pay({ payment_method: "GCASH", transaction_reference: "0012 345 678901" });
   assert.equal(r.transaction_reference, "0012345678901");
 });
+
+test("withEwalletLock runs e-wallet checkouts one at a time and lets cash through", async () => {
+  const order = [];
+  const job = (name) => async () => { order.push(`${name}:start`); await new Promise((r) => setTimeout(r, 20)); order.push(`${name}:end`); };
+  await Promise.all([ops.withEwalletLock({ payment_method: "GCASH" }, job("a")), ops.withEwalletLock({ payments: [{ method: "maya" }] }, job("b"))]);
+  assert.deepEqual(order, ["a:start", "a:end", "b:start", "b:end"]);
+  order.length = 0;
+  await Promise.all([ops.withEwalletLock({ payment_method: "CASH" }, job("c")), ops.withEwalletLock({ payment_method: "CASH" }, job("d"))]);
+  assert.deepEqual(order, ["c:start", "d:start", "c:end", "d:end"]);
+});

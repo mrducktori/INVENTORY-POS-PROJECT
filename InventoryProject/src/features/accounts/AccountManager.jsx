@@ -270,8 +270,8 @@ const AccountManager = ({ subTab = null, onSubTabChange = null }) => {
 
   const handleSaveManagerPin = async (targetUser) => {
     const cleanPin = String(pinInputs[targetUser.id] || '').trim();
-    if (!/^\d{4,8}$/.test(cleanPin)) {
-      flash('error', 'Manager PIN must be 4 to 8 numeric digits.');
+    if (!/^\d{6,8}$/.test(cleanPin)) {
+      flash('error', 'Manager PIN must be 6 to 8 numeric digits.');
       return;
     }
     try {

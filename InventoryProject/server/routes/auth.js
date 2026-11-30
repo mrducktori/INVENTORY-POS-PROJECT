@@ -114,10 +114,7 @@ router.post("/login", authLimiter, async (req, res) => {
           secondsLeft: Math.ceil(LOCK_DURATION / 1000)
         });
       }
-      return res.status(401).json({
-        error: "Invalid username or password",
-        attemptsLeft: MAX_ATTEMPTS - rec.attempts
-      });
+      return res.status(401).json({ error: "Invalid username or password" });
     }
 
     resetLockout(key);

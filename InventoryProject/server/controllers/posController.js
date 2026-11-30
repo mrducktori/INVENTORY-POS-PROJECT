@@ -124,7 +124,7 @@ export const createSale = async (req, res) => {
 
     const idempotencyKey = req.body.idempotency_key || req.headers["x-idempotency-key"] || "";
 
-    const { sale, deduplicated } = await posOperationsService.runWithIdempotency(
+    const { sale, deduplicated } = await posOperationsService.withEwalletLock(req.body, () => posOperationsService.runWithIdempotency(
       idempotencyKey,
       req.user.id,
       async () => {
@@ -249,7 +249,7 @@ export const createSale = async (req, res) => {
         };
       },
       posOperationsService.hashCheckoutPayload(req.body)
-    );
+    ));
 
     res.json({
       message: deduplicated ? "Sale already processed" : "Sale completed",

@@ -1036,6 +1036,15 @@ export const assertEwalletReferencesUnused = async (payments = []) => {
   }
 };
 
+// Serializes e-wallet checkouts so two cashiers can't both pass the reference check with the same
+// reference. shortcut: in-process lock, single server instance only; a DB unique index is the multi-instance fix.
+export const withEwalletLock = (body, fn) => {
+  const methods = [body?.payment_method, ...(Array.isArray(body?.payments) ? body.payments.map((p) => p?.method) : [])];
+  return methods.some((m) => EWALLET_METHODS.includes(String(m ?? "").toUpperCase()))
+    ? withStoreLock("ewallet_checkout_lock", fn)
+    : fn();
+};
+
 const idempotencyMismatch = () => createHttpError(409, "This checkout changed; please submit again.");
 
 const findIdempotencyEntry = async (key, userId) => {
@@ -1216,8 +1225,8 @@ export const getManagerPinStatus = async () => {
 
 export const setManagerPin = async ({ targetUserId, pin, actingUser }) => {
   const pinStr = String(pin ?? "").trim();
-  if (!/^\d{4,8}$/.test(pinStr)) {
-    throw createHttpError(400, "Manager PIN must be 4 to 8 numeric digits.");
+  if (!/^\d{6,8}$/.test(pinStr)) {
+    throw createHttpError(400, "Manager PIN must be 6 to 8 numeric digits.");
   }
 
   const effectiveTargetId = targetUserId || actingUser?.id;
