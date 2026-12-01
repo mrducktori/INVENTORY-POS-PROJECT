@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { getStocktakeHistory, submitStocktake } from '../../../api/inventoryApi';
 import { formatQuantity, formatNum } from '../../../utils/productUtils';
-import { formatDisplayDate } from '../../../utils/dateUtils';
+import { formatDisplayDateTime } from '../../../utils/dateUtils';
 import Pagination from '../../../components/shared/Pagination';
 import { INPUT_LIMITS, validateAmountInput } from '../../../utils/validationUtils';
 
@@ -393,7 +393,7 @@ const RawMaterialStocktakeSection = ({ ingredients = [], onRefreshIngredients })
                   return (
                     <tr key={session.id} className="hover:bg-gray-50/50">
                       <td className="px-6 py-3.5 text-gray-700 font-semibold whitespace-nowrap">
-                        {formatDisplayDate(session.conducted_at || session.created_at)}
+                        {formatDisplayDateTime(session.conducted_at || session.created_at)}
                       </td>
                       <td className="px-4 py-3.5 font-bold text-gray-900 whitespace-nowrap">
                         {session.conducted_by_name || 'Staff'}

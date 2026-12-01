@@ -3,11 +3,13 @@ import { formatNum } from '../../../../utils/productUtils';
 import { formatDisplayDate, getManilaDateOnly } from '../../../../utils/dateUtils';
 import { INPUT_LIMITS } from '../../../../utils/validationUtils';
 
+const LOCKED_EXPIRY_STATUSES = new Set(['delivering', 'in transit', 'received', 'cancelled', 'declined']);
+
 const SupplierOrderDetailsRow = ({ po, onOpenReviewModal, onSaveItemExpiries }) => {
   const todayManila = getManilaDateOnly();
   const canEditExpiries =
     typeof onSaveItemExpiries === 'function' &&
-    !['Received', 'Cancelled', 'Declined', 'DECLINED'].includes(po.status);
+    !LOCKED_EXPIRY_STATUSES.has(String(po.status || '').trim().toLowerCase());
 
   const [draftExpiries, setDraftExpiries] = useState(() => {
     const map = {};

@@ -66,15 +66,14 @@ export const parseUTCDate = (dateStr) => {
 };
 
 /**
- * Formats any date string to local Manila date string (e.g. Oct 7, 2026, 3:00 PM)
+ * Formats a date-only or ISO string to local Manila date (e.g. Dec 2, 2026) without inventing a time-of-day.
  */
 export const formatDisplayDate = (dateStr) => {
   if (!dateStr) return '—';
   const d = parseUTCDate(dateStr);
   if (!d || isNaN(d.getTime())) return '—';
-  return d.toLocaleString('en-PH', {
+  return d.toLocaleDateString('en-PH', {
     dateStyle: 'medium',
-    timeStyle: 'short',
     timeZone: 'Asia/Manila'
   });
 };

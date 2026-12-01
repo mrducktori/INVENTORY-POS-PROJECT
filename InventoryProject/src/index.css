@@ -1,5 +1,4 @@
-@import "tailwindcss";
-@source "./";
+@import "tailwindcss" source("./");
 
 /* Color + motion tokens — one zinc neutral scale so CSS matches the Tailwind zinc-* used in JSX */
 :root {

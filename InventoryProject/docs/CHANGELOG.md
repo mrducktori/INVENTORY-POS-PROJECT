@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Supplier Delivering Expiry Lock & Date-Only Display Fix - 2026-12-01]
+- **Lock Supplier Expiry Editing While Delivering (`SupplierOrderDetailsRow.jsx`, `purchasingService.js`, `supplierTransitions.test.js`)**: Blocked expiry date and lot/batch code edits on both the Supplier Portal UI (`LOCKED_EXPIRY_STATUSES`) and backend `saveSupplierItemExpiries` (`isSupplierExpiryEditable`) once a PO is marked `Delivering` or `In Transit` (alongside `Received`, `Cancelled`, `Declined`).
+- **Removed Bogus `8:00 AM` Time From Date-Only Fields (`src/utils/dateUtils.js`, `RawMaterialStocktakeSection.jsx`)**: Updated `formatDisplayDate()` to render date-only strings (`dateStyle: 'medium'`) in `Asia/Manila` instead of formatting midnight UTC (`00:00Z`) as `8:00 AM`, and switched stocktake session timestamps in `RawMaterialStocktakeSection.jsx` to `formatDisplayDateTime()`.
+- **Scoped Tailwind v4 Scan Root (`src/index.css`)**: Switched `@import "tailwindcss"; @source "./";` to `@import "tailwindcss" source("./");` so Vite builds only scan `src/` instead of crashing on Windows transcript paths inside `docs/BUGHUNT_HANDOFF.md`.
+
 ## [Configurable E-Wallet Payment Verification & Proof Uploads - 2026-12-01]
 - **Configurable Verification Modes (`posOperationsService.js`, `paymentMethodDefaults.js`, `PosSettingsModal.jsx`)**: Added `proof_mode` per non-cash method (`REFERENCE`, `PHOTO`, `BOTH`, `EITHER`, and future-setup placeholder `PAYMONGO`) with validation in `normalizePosSettings` and `validateAndNormalizePayments`.
 - **Checkout Proof Photo Upload & Receipt Display (`PaymentModal.jsx`, `posController.js`, `usePOS.js`, `sales.js`, `SalesReceiptModal.jsx`)**: Cashiers can upload payment proof photos (stored privately in `pos-proofs` via `POST /api/pos/upload-proof`, auto-attached on GCash OCR scans too) for both single non-cash and split payment legs; fixed split-leg `Scan OCR` overflow by grouping it cleanly alongside `Upload Proof` with `min-w-0` wrapping; added proof path hashing in `hashCheckoutPayload`, signed `proof_url`s in `GET /api/sales/:id`, and `View Proof` links in `SalesReceiptModal`.

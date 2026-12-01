@@ -45,3 +45,4 @@ InventoryProject/docs/database/*
 
 scratch/test_gemini.js
 .playwright-mcp/
+manual-screenshots/*

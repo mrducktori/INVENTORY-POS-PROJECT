@@ -1277,6 +1277,12 @@ export const submitSupplierItemResponses = async (poId, items, supplierUserId) =
   return updatedPO;
 };
 
+const EXPIRY_EDIT_LOCKED_STATUSES = new Set(["delivering", "in transit", "received", "cancelled", "declined"]);
+
+/** Returns true when a supplier can still encode/edit batch expiry dates for a PO status. */
+export const isSupplierExpiryEditable = (status) =>
+  !EXPIRY_EDIT_LOCKED_STATUSES.has(String(status || "").trim().toLowerCase());
+
 /** Saves supplier-encoded batch expiry dates / lot codes for a PO's items. */
 export const saveSupplierItemExpiries = async (poId, items = [], supplierUserId = null) => {
   if (!Array.isArray(items) || items.length === 0) {
@@ -1291,7 +1297,7 @@ export const saveSupplierItemExpiries = async (poId, items = [], supplierUserId 
   if (poErr || !po) {
     throw Object.assign(new Error("Purchase order not found."), { status: 404 });
   }
-  if (["received", "cancelled", "declined"].includes(String(po.status || "").toLowerCase())) {
+  if (!isSupplierExpiryEditable(po.status)) {
     throw Object.assign(new Error(`Cannot edit expiry dates for a ${po.status} purchase order.`), { status: 409 });
   }
 
