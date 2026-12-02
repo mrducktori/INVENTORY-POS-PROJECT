@@ -71,7 +71,7 @@ Redrawn from the paper's Figures 5.1 to 5.9 (same figure names and wording), wit
 | 5.8 | Admin Flowchart – Staff and Security (Accounts, Feature Switches, and POS Setup) | Shows creating, editing, restoring, and archiving accounts with roles and page permissions, the Owner-only feature switches and role menu hiding, and the POS setup of payment methods, discount types, and promo codes. |
 | 5.9 | Admin Flowchart – Website Management | Shows updating the brand and browser, landing page, promotions, and store location and footer tabs. |
 | 5.10a | Supplier Flowchart – Purchase Orders | Shows how suppliers accept, decline, or propose changes to orders, enter item expiry dates, and dispatch. |
-| 5.10b | Supplier Flowchart – Catalog and Pricing | Shows how suppliers update prices and add or remove items; new raw materials need the café's approval. |
+| 5.10b | Supplier Flowchart – Catalog and Pricing | Shows how suppliers update prices and add or remove items; new raw materials need the Admin/Owner's approval. |
 
 **Connector circles:** a circle with a letter marks where a flow leaves one figure and where it enters another. The same letter appears in both figures.
 

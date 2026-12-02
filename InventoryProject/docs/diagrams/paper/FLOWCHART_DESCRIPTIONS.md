@@ -61,6 +61,6 @@ Figure 5.10a Supplier Flowchart - Purchase Orders
 This figure shows how suppliers view purchase orders and accept, decline, or propose changes to the delivery date, quantity, or price. For accepted orders, suppliers enter the expiry date of each item and dispatch the order.
 
 Figure 5.10b Supplier Flowchart - Catalog and Pricing
-This figure shows how suppliers update the prices of their items, add items they sell (new raw materials need the café's approval), and remove items from their catalog. The café is notified of every change.
+This figure shows how suppliers update the prices of their items, add items they sell (new raw materials need the Admin/Owner's approval), and remove items from their catalog. The Admin/Owner is notified of every change.
 
 Connector circles: a circle with a letter shows where a flow leaves one figure and where it enters another. The same letter appears in both figures.
