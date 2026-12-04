@@ -10,7 +10,7 @@ import RefreshButton from '../../components/shared/RefreshButton';
 
 import { TableSkeleton } from '../../components/shared/SkeletonLoader';
 import InfoTip from '../../components/shared/InfoTip';
-import { formatDisplayDateTime, formatDisplayDate, formatDisplayDateWithTime, parseUTCDate, isDatePast, getDaysOverdue } from '../../utils/dateUtils';
+import { formatDisplayDate, parseUTCDate, isDatePast, getDaysOverdue } from '../../utils/dateUtils';
 
 const fmtQty = (n) => Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 2 });
 
@@ -85,10 +85,10 @@ const PurchaseOrders = ({ initialQueue = [], onClearQueue = null }) => {
     }
   };
 
-  const handleRescheduleConfirm = async (id, newDate, reason, newTime = null) => {
+  const handleRescheduleConfirm = async (id, newDate, reason) => {
     try {
       setActionLoading(true);
-      await reschedulePurchaseOrder(id, newDate, reason, newTime);
+      await reschedulePurchaseOrder(id, newDate, reason);
       setReschedulingPO(null);
       await fetchOrders(true);
     } catch (err) {
@@ -398,7 +398,7 @@ const PurchaseOrders = ({ initialQueue = [], onClearQueue = null }) => {
                                 )}
                               </div>
                               <div className="text-[11px] font-medium text-gray-400 mt-0.5 pl-6">
-                                Placed {formatDisplayDateTime(po.created_at)}
+                                Placed {formatDisplayDate(po.created_at)}
                               </div>
                             </td>
                             <td className="px-6 py-4 text-sm font-semibold text-gray-800">{po.suppliers?.name || 'Unknown'}</td>
@@ -409,14 +409,14 @@ const PurchaseOrders = ({ initialQueue = [], onClearQueue = null }) => {
                                     <svg className="w-3.5 h-3.5 text-rose-600 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
                                     </svg>
-                                    {formatDisplayDateWithTime(po.expected_date, po.expected_time)}
+                                    {formatDisplayDate(po.expected_date)}
                                   </span>
                                   <span className="text-[11px] font-extrabold text-rose-600">
                                     {daysOverdue} day{daysOverdue === 1 ? '' : 's'} late
                                   </span>
                                 </div>
                               ) : (
-                                <span className="text-gray-600 font-medium">{formatDisplayDateWithTime(po.expected_date, po.expected_time)}</span>
+                                <span className="text-gray-600 font-medium">{formatDisplayDate(po.expected_date)}</span>
                               )}
                             </td>
                             <td className="px-6 py-4 text-sm font-medium text-gray-600 max-w-[260px]">
@@ -563,8 +563,8 @@ const PurchaseOrders = ({ initialQueue = [], onClearQueue = null }) => {
                                     <div className="space-y-1">
                                       {po.reschedule_history.map((rh, idx) => (
                                         <div key={idx} className="flex items-center gap-2 flex-wrap">
-                                          <span className="font-semibold text-zinc-700">• Moved to {formatDisplayDateWithTime(rh.new_expected_date, rh.new_expected_time)}</span>
-                                          {rh.date && <span className="text-zinc-500">({formatDisplayDateTime(rh.date)})</span>}
+                                          <span className="font-semibold text-zinc-700">• Moved to {formatDisplayDate(rh.new_expected_date)}</span>
+                                          {rh.date && <span className="text-zinc-500">({formatDisplayDate(rh.date)})</span>}
                                           {rh.reason && <span className="text-zinc-500 italic">({rh.reason})</span>}
                                         </div>
                                       ))}
@@ -577,9 +577,9 @@ const PurchaseOrders = ({ initialQueue = [], onClearQueue = null }) => {
                                       Order Items & Supplier Responses
                                     </h4>
                                     <p className="m-0 mt-1 text-xs text-gray-500 font-medium">
-                                      Placed on: <span className="font-semibold text-gray-800">{formatDisplayDateTime(po.created_at)}</span>
+                                      Placed on: <span className="font-semibold text-gray-800">{formatDisplayDate(po.created_at)}</span>
                                       {po.received_at && (
-                                        <> · Received on: <span className="font-semibold text-gray-800">{formatDisplayDateTime(po.received_at)}</span></>
+                                        <> · Received on: <span className="font-semibold text-gray-800">{formatDisplayDate(po.received_at)}</span></>
                                       )}
                                     </p>
                                   </div>
@@ -735,7 +735,7 @@ const PurchaseOrders = ({ initialQueue = [], onClearQueue = null }) => {
                                                       </div>
                                                     </td>
                                                     <td className="px-4 py-2.5 text-xs md:text-sm font-semibold text-zinc-600 text-right" colSpan="2">
-                                                      {formatDisplayDateTime(rh.date)}
+                                                      {formatDisplayDate(rh.date)}
                                                     </td>
                                                     <td className="px-4 py-2.5 text-sm md:text-base font-bold text-emerald-700 text-right">
                                                       +{formatNum(rh.quantity)} - {item.purchase_unit}

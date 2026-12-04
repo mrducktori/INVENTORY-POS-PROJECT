@@ -1,5 +1,5 @@
 import React from 'react';
-import { formatDisplayDateTime, formatDisplayDateWithTime } from '../../../../utils/dateUtils';
+import { formatDisplayDate } from '../../../../utils/dateUtils';
 import { isPOOverdue, getPODaysOverdue, poHasAllValidExpiries } from '../../hooks/useSupplierPortal';
 import SupplierOrderDetailsRow from './SupplierOrderDetailsRow';
 import Pagination from '../../../../components/shared/Pagination';
@@ -185,7 +185,7 @@ const SupplierOrdersTable = ({
                           )}
                         </div>
                         <div className="text-[11px] font-medium text-gray-400 mt-0.5 pl-6">
-                          Placed {formatDisplayDateTime(po.created_at)}
+                          Placed {formatDisplayDate(po.created_at)}
                         </div>
                       </td>
                       <td className="px-6 py-4 text-sm font-medium">
@@ -195,14 +195,14 @@ const SupplierOrdersTable = ({
                               <svg className="w-3.5 h-3.5 text-rose-600 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
                               </svg>
-                              {formatDisplayDateWithTime(po.expected_date, po.expected_time)}
+                              {formatDisplayDate(po.expected_date)}
                             </span>
                             <span className="text-[11px] font-extrabold text-rose-600">
                               {daysOverdue}d late
                             </span>
                           </div>
                         ) : (
-                          <span className="text-gray-600">{formatDisplayDateWithTime(po.expected_date, po.expected_time)}</span>
+                          <span className="text-gray-600">{formatDisplayDate(po.expected_date)}</span>
                         )}
                       </td>
                       <td className="px-6 py-4 text-sm font-medium text-gray-600 max-w-[260px]">

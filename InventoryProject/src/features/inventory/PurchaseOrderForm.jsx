@@ -2,13 +2,13 @@ import React, { useState, useEffect } from 'react';
 import { formatNum } from '../../utils/productUtils';
 import { getSuppliers, createPurchaseOrder } from '../../api/purchasingApi';
 import { getIngredients } from '../../api/inventoryApi';
-import { formatDisplayDateWithTime, getManilaDate, getManilaDateOnly, addDaysManila } from '../../utils/dateUtils';
+import { formatDisplayDate, getManilaDate, getManilaDateOnly, addDaysManila } from '../../utils/dateUtils';
 import { INPUT_LIMITS, validateAmountInput } from '../../utils/validationUtils';
 import { useEscapeGuard } from '../../components/shared/useEscapeGuard';
 import UnsavedNotice from '../../components/shared/UnsavedNotice';
 
 // items: map of ingredient_id -> { selected, quantity, unit_price, purchase_unit, conversion_factor }
-const BLANK_FORM = { supplier_id: '', expected_date: '', expected_time: '09:00', items: {} };
+const BLANK_FORM = { supplier_id: '', expected_date: '', items: {} };
 
 const buildInitialFormData = (queueEntry) => {
   if (!queueEntry) return BLANK_FORM;
@@ -30,7 +30,6 @@ const buildInitialFormData = (queueEntry) => {
   return {
     supplier_id: queueEntry.supplier_id || '',
     expected_date: addDaysManila(todayManila, leadDays),
-    expected_time: '09:00',
     items
   };
 };
@@ -216,7 +215,6 @@ const PurchaseOrderForm = ({
     setReviewData({
       supplier: selectedSupplier,
       expected_date: formData.expected_date,
-      expected_time: formData.expected_time,
       items: selectedItems,
       total: orderTotal
     });
@@ -229,7 +227,6 @@ const PurchaseOrderForm = ({
       await createPurchaseOrder({
         supplier_id: formData.supplier_id,
         expected_date: formData.expected_date || null,
-        expected_time: formData.expected_time || null,
         items: reviewData.items.map(i => ({
           ingredient_id: i.ingredient_id,
           quantity: i.quantity,
@@ -408,7 +405,7 @@ const PurchaseOrderForm = ({
               )}
               {error && <div className="p-4 mb-6 bg-red-50 text-red-800 border border-red-200 rounded-xl text-sm font-bold shadow-sm">{error}</div>}
               
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-6">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
                 <div className="flex flex-col gap-2">
                   <label className="text-xs md:text-sm font-bold text-gray-700 uppercase tracking-wider">Supplier</label>
                   <select 
@@ -433,17 +430,6 @@ const PurchaseOrderForm = ({
                     className="w-full px-4 py-2 border border-gray-300 rounded-lg text-sm font-semibold bg-white focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-transparent transition-all shadow-sm cursor-pointer"
                     value={formData.expected_date} 
                     onChange={e => setFormData({ ...formData, expected_date: e.target.value })} 
-                    required
-                  />
-                </div>
-
-                <div className="flex flex-col gap-2">
-                  <label className="text-xs md:text-sm font-bold text-gray-700 uppercase tracking-wider">Expected Time <span className="text-red-500">*</span></label>
-                  <input 
-                    type="time" 
-                    className="w-full px-4 py-2 border border-gray-300 rounded-lg text-sm font-semibold bg-white focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-transparent transition-all shadow-sm cursor-pointer"
-                    value={formData.expected_time} 
-                    onChange={e => setFormData({ ...formData, expected_time: e.target.value })} 
                     required
                   />
                 </div>
@@ -607,7 +593,7 @@ const PurchaseOrderForm = ({
                 <div>
                   <span className="text-[11px] font-bold text-zinc-500 uppercase tracking-wider block">Expected Delivery Schedule</span>
                   {reviewData.expected_date ? (
-                    <span className="text-sm font-bold text-zinc-900">{formatDisplayDateWithTime(reviewData.expected_date, reviewData.expected_time)}</span>
+                    <span className="text-sm font-bold text-zinc-900">{formatDisplayDate(reviewData.expected_date)}</span>
                   ) : (
                     <span className="text-xs font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200 inline-block mt-0.5">
                       No target date set (open delivery)

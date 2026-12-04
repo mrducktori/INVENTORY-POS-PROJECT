@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Consistent Date-Only Display Across Purchase Orders & Supplier Portal - 2026-12-04]
+- **Standardized PO & Supplier Dates (`PurchaseOrderForm.jsx`, `PurchaseOrders.jsx`, `ReschedulePOModal.jsx`, `SupplierOrdersTable.jsx`, `SupplierOrderDetailsRow.jsx`, `SupplierReviewPOModal.jsx`, `SupplierOrderActionModals.jsx`, `useSupplierPortal.js`, `auditFormatter.js`)**:
+  - Removed the `Expected Time` / `New Expected Time` time pickers from PO creation, PO rescheduling, and Supplier postpone modals so scheduling stays purely date-based.
+  - Switched `Placed`, `Received`, `DATE EXPECTED`, reschedule history, and receiving batch dates across both Purchase Orders and the Supplier Portal to `formatDisplayDate()` (date-only in Manila time), and cleared stored `po_schedule_times_store` time entries.
+
 ## [Togglable Base Size (12 oz) & POS Visibility Control - 2026-12-04]
 - **Restored `12 oz` & Added Category-Level POS Size Visibility Toggle (`ProductOptionsModal.jsx`, `ProductOptionsEditor.jsx`, `ModifyProductModal.jsx`, `usePOS.js`, `posService.js`, `posOperationsService.js`, `categorySettings.js`, `products.js`)**:
   - Removed the hardcoded `12 oz` exclusion filter from `ProductOptionsModal.jsx` and restored `12 oz` to `DEFAULT_SIZES`, so POS and public menu display the base size whenever it is active.

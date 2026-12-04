@@ -282,7 +282,7 @@ export const formatAuditDescription = (action, rawDetails) => {
     case 'SHIFT_Z_READING_CLOSED':
       return `Closed cashier shift (Z-Reading) — Net Sales: ${formatCurrency(d.net_sales || 0)}, Expected Cash: ${formatCurrency(d.expected_drawer_cash || 0)}, Counted: ${formatCurrency(d.actual_cash_counted || 0)}, Variance: ${formatCurrency(d.short_over || 0)}.`;
     case 'PURCHASE_ORDER_CREATED': {
-      const eta = d.expected_date ? ` (ETA: ${d.expected_date}${d.expected_time ? ` ${d.expected_time}` : ''})` : '';
+      const eta = d.expected_date ? ` (ETA: ${d.expected_date})` : '';
       return `Created Purchase Order #${shortCode(d.po_id) || 'NEW'} totaling ${formatCurrency(d.total_amount || 0)}${eta}${d.notes ? ` — "${d.notes}"` : ''}.`;
     }
     case 'PURCHASE_ORDER_CANCELLED': {
@@ -295,12 +295,12 @@ export const formatAuditDescription = (action, rawDetails) => {
     }
     case 'PURCHASE_ORDER_RESCHEDULED': {
       const rsn = pickReason();
-      return `Rescheduled Purchase Order #${shortCode(d.po_id)}${d.expected_date ? ` to ${d.expected_date}${d.expected_time ? ` ${d.expected_time}` : ''}` : ''}${rsn ? ` — Reason: ${rsn}` : ''}.`;
+      return `Rescheduled Purchase Order #${shortCode(d.po_id)}${d.expected_date ? ` to ${d.expected_date}` : ''}${rsn ? ` — Reason: ${rsn}` : ''}.`;
     }
     case 'PURCHASE_ORDER_STATUS_UPDATED':
     case 'SUPPLIER_PO_STATUS_UPDATED': {
       const rsn = pickReason();
-      return `Purchase Order #${shortCode(d.po_id)} status changed to ${d.new_status || 'Updated'}${d.expected_date ? ` (ETA: ${d.expected_date}${d.expected_time ? ` ${d.expected_time}` : ''})` : ''}${rsn ? ` — Reason: ${rsn}` : ''}.`;
+      return `Purchase Order #${shortCode(d.po_id)} status changed to ${d.new_status || 'Updated'}${d.expected_date ? ` (ETA: ${d.expected_date})` : ''}${rsn ? ` — Reason: ${rsn}` : ''}.`;
     }
     case 'SUPPLIER_PO_ITEM_RESPONSE': {
       const items = Array.isArray(d.items) ? d.items : [];

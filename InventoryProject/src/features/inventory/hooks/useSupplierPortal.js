@@ -44,7 +44,7 @@ export const useSupplierPortal = () => {
   const [orderPage, setOrderPage] = useState(1);
   const [orderItemsPerPage, setOrderItemsPerPage] = useState(10);
 
-  const [postponeModal, setPostponeModal] = useState({ show: false, orderId: null, date: '', time: '09:00' });
+  const [postponeModal, setPostponeModal] = useState({ show: false, orderId: null, date: '' });
   const [reviewModal, setReviewModal] = useState({ show: false, order: null });
   const [declineModal, setDeclineModal] = useState({ show: false, orderId: null, reason: '' });
 
@@ -84,8 +84,7 @@ export const useSupplierPortal = () => {
 
   const handleStatusChange = useCallback(async (id, newStatus) => {
     if (newStatus === 'Postponed') {
-      const targetOrder = orders.find(o => o.id === id);
-      setPostponeModal({ show: true, orderId: id, date: '', time: targetOrder?.expected_time || '09:00' });
+      setPostponeModal({ show: true, orderId: id, date: '' });
       return;
     }
     if (newStatus === 'Declined') {
@@ -99,7 +98,7 @@ export const useSupplierPortal = () => {
       setError('Failed to update status: ' + err.message);
       setTimeout(() => setError(''), 5000);
     }
-  }, [fetchOrders, orders]);
+  }, [fetchOrders]);
 
   const handleDeclineSubmit = useCallback(async (e) => {
     e.preventDefault();
@@ -122,8 +121,8 @@ export const useSupplierPortal = () => {
     e.preventDefault();
     if (!postponeModal.date) return;
     try {
-      await updateSupplierOrderStatus(postponeModal.orderId, 'Postponed', postponeModal.date, null, postponeModal.time || null);
-      setPostponeModal({ show: false, orderId: null, date: '', time: '09:00' });
+      await updateSupplierOrderStatus(postponeModal.orderId, 'Postponed', postponeModal.date, null);
+      setPostponeModal({ show: false, orderId: null, date: '' });
       fetchOrders(true);
     } catch (err) {
       setError('Failed to postpone: ' + err.message);

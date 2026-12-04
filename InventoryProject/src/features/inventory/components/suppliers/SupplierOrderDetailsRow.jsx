@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { formatNum } from '../../../../utils/productUtils';
-import { formatDisplayDate, formatDisplayDateTime, formatDisplayDateWithTime, getManilaDateOnly } from '../../../../utils/dateUtils';
+import { formatDisplayDate, getManilaDateOnly } from '../../../../utils/dateUtils';
 import { INPUT_LIMITS } from '../../../../utils/validationUtils';
 
 const LOCKED_EXPIRY_STATUSES = new Set(['delivering', 'in transit', 'received', 'cancelled', 'declined']);
@@ -76,8 +76,8 @@ const SupplierOrderDetailsRow = ({ po, onOpenReviewModal, onSaveItemExpiries }) 
             <div>
               <h4 className="m-0 text-sm font-extrabold text-gray-900 tracking-tight">Order Details</h4>
               <p className="m-0 text-xs text-gray-500 mt-1">
-                Placed on: {formatDisplayDateTime(po.created_at)}
-                {po.received_at && <> · Received on: {formatDisplayDateTime(po.received_at)}</>}
+                Placed on: {formatDisplayDate(po.created_at)}
+                {po.received_at && <> · Received on: {formatDisplayDate(po.received_at)}</>}
               </p>
             </div>
             <div className="flex gap-8">
@@ -87,7 +87,7 @@ const SupplierOrderDetailsRow = ({ po, onOpenReviewModal, onSaveItemExpiries }) 
               </div>
               <div className="flex flex-col">
                 <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1">Expected Delivery</span>
-                <span className="text-sm font-bold text-gray-900 mt-1">{formatDisplayDateWithTime(po.expected_date, po.expected_time)}</span>
+                <span className="text-sm font-bold text-gray-900 mt-1">{formatDisplayDate(po.expected_date)}</span>
               </div>
             </div>
           </div>
