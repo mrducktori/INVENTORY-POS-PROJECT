@@ -1,16 +1,32 @@
-import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { getSales } from '../../../api/salesApi';
 import { voidOrRefundSale } from '../../../api/posApi';
 import Pagination from '../../../components/shared/Pagination';
 import { formatReceiptDateTime } from '../../../utils/receiptPrint';
+import { getManilaDateOnly, addDaysManila } from '../../../utils/dateUtils';
 import { useFocusTrap } from '../../../components/shared/useFocusTrap';
+
+const VOID_STATUS_SET = new Set(['VOIDED', 'REFUNDED', 'RETURNED']);
+const VOID_DATE_PRESETS = [
+  { id: 'ALL', label: 'All Dates' },
+  { id: 'TODAY', label: 'Today' },
+  { id: '7D', label: '7 Days' },
+  { id: '30D', label: '30 Days' }
+];
+const SALES_PER_PAGE = 15;
 
 const PosVoidRefundSection = () => {
   const [sales, setSales] = useState([]);
+  const [totalCount, setTotalCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('COMPLETED');
+  const [datePreset, setDatePreset] = useState('ALL');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [salesPage, setSalesPage] = useState(1);
   const [selectedSale, setSelectedSale] = useState(null);
 
   const [reason, setReason] = useState('');
@@ -33,46 +49,80 @@ const PosVoidRefundSection = () => {
     }
   });
 
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search);
+      setSalesPage(1);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  const applyDatePreset = (preset) => {
+    setDatePreset(preset);
+    setSalesPage(1);
+    const today = getManilaDateOnly();
+    if (preset === 'ALL') {
+      setStartDate('');
+      setEndDate('');
+    } else if (preset === 'TODAY') {
+      setStartDate(today);
+      setEndDate(today);
+    } else if (preset === '7D') {
+      setStartDate(addDaysManila(today, -6));
+      setEndDate(today);
+    } else if (preset === '30D') {
+      setStartDate(addDaysManila(today, -29));
+      setEndDate(today);
+    }
+  };
+
+  const handleResetFilters = () => {
+    setSearch('');
+    setDebouncedSearch('');
+    setStatusFilter('COMPLETED');
+    setDatePreset('ALL');
+    setStartDate('');
+    setEndDate('');
+    setSalesPage(1);
+  };
+
   const loadSales = useCallback(async () => {
     try {
       setLoading(true);
-      const res = await getSales({}, 40, 1);
+      const filters = {
+        status: statusFilter,
+        ...(debouncedSearch.trim() ? { search: debouncedSearch.trim() } : {})
+      };
+      if (startDate || endDate) {
+        const today = getManilaDateOnly();
+        filters.start_date = startDate || endDate;
+        filters.end_date = endDate || today;
+      }
+
+      const res = await getSales(filters, SALES_PER_PAGE, salesPage);
       const list = Array.isArray(res) ? res : (res?.data || res?.sales || []);
+      const total = typeof res?.total === 'number' ? res.total : list.length;
       setSales(list);
+      setTotalCount(total);
       setSelectedSale((prev) => {
         if (!prev) return null;
         return list.find((s) => s.id === prev.id) || prev;
       });
     } catch (err) {
-      setFormError(err?.message || 'Failed to load recent transactions.');
+      setFormError(err?.message || 'Failed to load transactions.');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [statusFilter, debouncedSearch, startDate, endDate, salesPage]);
 
   useEffect(() => {
     void loadSales();
   }, [loadSales]);
 
-  const [salesPage, setSalesPage] = useState(1);
-  const SALES_PER_PAGE = 10;
-
-  const filteredSales = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return (sales || []).filter((sale) => {
-      const status = String(sale.status || (sale.void_info ? 'VOIDED' : 'COMPLETED')).toUpperCase();
-      if (statusFilter === 'COMPLETED' && (status === 'VOIDED' || status === 'REFUNDED' || status === 'RETURNED')) return false;
-      if (statusFilter === 'VOIDED' && status !== 'VOIDED' && status !== 'REFUNDED' && status !== 'RETURNED') return false;
-      if (!q) return true;
-      const receiptNo = String(sale.receipt_number || sale.id || '').toLowerCase();
-      const cashier = String(sale.users?.name || sale.users?.username || '').toLowerCase();
-      return receiptNo.includes(q) || cashier.includes(q);
-    });
-  }, [sales, search, statusFilter]);
-
-  const totalPages = Math.max(1, Math.ceil(filteredSales.length / SALES_PER_PAGE));
+  const totalPages = Math.max(1, Math.ceil(totalCount / SALES_PER_PAGE));
   const safePage = Math.min(salesPage, totalPages);
-  const pagedSales = filteredSales.slice((safePage - 1) * SALES_PER_PAGE, safePage * SALES_PER_PAGE);
+  const pagedSales = sales;
+  const hasActiveFilters = Boolean(search.trim() || startDate || endDate || statusFilter !== 'COMPLETED');
 
   const selectedIsVoided = Boolean(
     selectedSale &&
@@ -160,43 +210,110 @@ const PosVoidRefundSection = () => {
       <div className="flex-1 min-h-0 overflow-y-auto p-6">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <div className="lg:col-span-7 bg-white rounded-xl border border-gray-200 shadow-xs overflow-hidden">
-            <div className="p-4 border-b border-gray-200 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="m-0 text-sm font-bold text-gray-900">Completed Sales Journal</h3>
-                <p className="m-0 text-xs text-gray-500">Only paid, completed transactions may be voided.</p>
+            <div className="p-4 border-b border-gray-200 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="m-0 text-sm font-bold text-gray-900">
+                    {statusFilter === 'VOIDED'
+                      ? 'Voided & Refunded History'
+                      : statusFilter === 'REFUNDED'
+                      ? 'Refunded Transactions'
+                      : statusFilter === 'ALL'
+                      ? 'All Sales Journal'
+                      : 'Completed Sales Journal'}
+                  </h3>
+                  <p className="m-0 text-xs text-gray-500">
+                    {statusFilter === 'VOIDED' || statusFilter === 'REFUNDED'
+                      ? `${totalCount.toLocaleString()} past void/refund record${totalCount === 1 ? '' : 's'} matching`
+                      : `Showing ${totalCount.toLocaleString()} matching transaction${totalCount === 1 ? '' : 's'}. Only paid sales may be voided.`}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <input
+                    type="text"
+                    placeholder="Receipt #, cashier, or reason..."
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    maxLength={60}
+                    className="px-3 py-1.5 border border-gray-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-gray-900"
+                  />
+                  <select
+                    aria-label="Filter transaction status"
+                    value={statusFilter}
+                    onChange={(e) => {
+                      setStatusFilter(e.target.value);
+                      setSalesPage(1);
+                    }}
+                    className="px-2.5 py-1.5 border border-gray-200 rounded-lg text-xs font-semibold bg-white text-gray-700 cursor-pointer"
+                  >
+                    <option value="COMPLETED">Completed Only</option>
+                    <option value="VOIDED">Voided &amp; Refunded</option>
+                    <option value="REFUNDED">Refunded Only</option>
+                    <option value="ALL">All</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={loadSales}
+                    disabled={loading}
+                    className="px-2.5 py-1.5 border border-gray-200 rounded-lg text-xs font-bold text-gray-700 hover:bg-gray-50 cursor-pointer bg-white"
+                  >
+                    Refresh
+                  </button>
+                </div>
               </div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <input
-                  type="text"
-                  placeholder="Receipt # or cashier..."
-                  value={search}
-                  onChange={(e) => {
-                    setSearch(e.target.value);
-                    setSalesPage(1);
-                  }}
-                  maxLength={60}
-                  className="px-3 py-1.5 border border-gray-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-gray-900"
-                />
-                <select
-                  value={statusFilter}
-                  onChange={(e) => {
-                    setStatusFilter(e.target.value);
-                    setSalesPage(1);
-                  }}
-                  className="px-2.5 py-1.5 border border-gray-200 rounded-lg text-xs font-semibold bg-white text-gray-700"
-                >
-                  <option value="COMPLETED">Completed Only</option>
-                  <option value="VOIDED">Voided</option>
-                  <option value="ALL">All</option>
-                </select>
-                <button
-                  type="button"
-                  onClick={loadSales}
-                  disabled={loading}
-                  className="px-2.5 py-1.5 border border-gray-200 rounded-lg text-xs font-bold text-gray-700 hover:bg-gray-50 cursor-pointer bg-white"
-                >
-                  Refresh
-                </button>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-gray-100">
+                <div className="flex flex-wrap items-center gap-1">
+                  {VOID_DATE_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => applyDatePreset(preset.id)}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-bold border transition-colors cursor-pointer ${
+                        datePreset === preset.id
+                          ? 'bg-gray-900 text-white border-gray-900'
+                          : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <input
+                    type="date"
+                    aria-label="Filter from date"
+                    value={startDate}
+                    onChange={(e) => {
+                      setDatePreset('CUSTOM');
+                      setStartDate(e.target.value);
+                      setSalesPage(1);
+                    }}
+                    className="px-2 py-1 border border-gray-200 rounded-md text-[11px] font-medium bg-gray-50 text-gray-800 focus:outline-none focus:border-gray-900"
+                  />
+                  <span className="text-[11px] text-gray-400">to</span>
+                  <input
+                    type="date"
+                    aria-label="Filter to date"
+                    value={endDate}
+                    onChange={(e) => {
+                      setDatePreset('CUSTOM');
+                      setEndDate(e.target.value);
+                      setSalesPage(1);
+                    }}
+                    className="px-2 py-1 border border-gray-200 rounded-md text-[11px] font-medium bg-gray-50 text-gray-800 focus:outline-none focus:border-gray-900"
+                  />
+                  {hasActiveFilters && (
+                    <button
+                      type="button"
+                      onClick={handleResetFilters}
+                      className="px-2 py-1 text-[11px] font-bold text-gray-500 hover:text-gray-900 bg-transparent border-none cursor-pointer"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -212,13 +329,13 @@ const PosVoidRefundSection = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
-                  {loading && filteredSales.length === 0 ? (
+                  {loading && pagedSales.length === 0 ? (
                     <tr>
                       <td colSpan={5} className="py-10 text-center text-gray-400">
-                        Loading sales...
+                        Loading transactions...
                       </td>
                     </tr>
-                  ) : filteredSales.length === 0 ? (
+                  ) : pagedSales.length === 0 ? (
                     <tr>
                       <td colSpan={5} className="py-10 text-center text-gray-400">
                         No transactions match your filter.
@@ -233,7 +350,7 @@ const PosVoidRefundSection = () => {
                           ? 'VOIDED'
                           : sale.status || 'COMPLETED'
                       ).toUpperCase();
-                      const isVoid = status === 'VOIDED' || status === 'REFUNDED' || status === 'RETURNED';
+                      const isVoid = VOID_STATUS_SET.has(status);
                       const isSelected = selectedSale?.id === sale.id;
                       const receiptNo = sale.receipt_number || `RCP-${String(sale.id).slice(0, 8).toUpperCase()}`;
 
@@ -249,11 +366,21 @@ const PosVoidRefundSection = () => {
                             isSelected ? 'bg-gray-900/5' : 'hover:bg-gray-50'
                           }`}
                         >
-                          <td className="py-2.5 px-3 font-mono font-bold text-gray-900">
-                            {receiptNo}
+                          <td className="py-2.5 px-3">
+                            <div className="font-mono font-bold text-gray-900">{receiptNo}</div>
+                            {isVoid && sale.void_info?.reason && (
+                              <div className="text-[11px] text-gray-500 truncate max-w-[200px]" title={sale.void_info.reason}>
+                                Reason: {sale.void_info.reason}
+                              </div>
+                            )}
                           </td>
                           <td className="py-2.5 px-3 text-gray-600 whitespace-nowrap">
-                            {formatReceiptDateTime(sale.created_at)}
+                            <div>{formatReceiptDateTime(sale.created_at)}</div>
+                            {isVoid && sale.void_info?.created_at && (
+                              <div className="text-[10px] text-red-600 font-medium">
+                                Voided: {formatReceiptDateTime(sale.void_info.created_at)}
+                              </div>
+                            )}
                           </td>
                           <td className="py-2.5 px-3 font-semibold text-gray-700 uppercase">
                             {sale.payment_method || 'CASH'}
@@ -281,7 +408,7 @@ const PosVoidRefundSection = () => {
               <Pagination
                 currentPage={safePage}
                 totalPages={totalPages}
-                totalItems={filteredSales.length}
+                totalItems={totalCount}
                 itemsPerPage={SALES_PER_PAGE}
                 onPageChange={setSalesPage}
               />
@@ -339,12 +466,22 @@ const PosVoidRefundSection = () => {
 
                 {selectedIsVoided ? (
                   <div className="p-3.5 bg-red-50 border border-red-200 rounded-xl text-xs text-red-800 space-y-1">
-                    <div className="font-bold uppercase">Transaction Already Voided</div>
+                    <div className="font-bold uppercase">
+                      {selectedSale.void_info?.action_type === 'REFUND'
+                        ? 'Transaction Already Refunded'
+                        : 'Transaction Already Voided'}
+                    </div>
+                    {selectedSale.void_info?.created_at && (
+                      <div>Voided On: {formatReceiptDateTime(selectedSale.void_info.created_at)}</div>
+                    )}
                     {selectedSale.void_info?.reason && (
                       <div>Reason: {selectedSale.void_info.reason}</div>
                     )}
                     {selectedSale.void_info?.approved_by_name && (
                       <div>Approved By: {selectedSale.void_info.approved_by_name}</div>
+                    )}
+                    {selectedSale.void_info?.requested_by_name && (
+                      <div>Requested By: {selectedSale.void_info.requested_by_name}</div>
                     )}
                   </div>
                 ) : (

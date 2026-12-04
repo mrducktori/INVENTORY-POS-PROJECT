@@ -39,6 +39,7 @@ const ReceiptJournalToolbar = ({
     { id: 'QRPH', label: 'QR Ph', count: counts.qrph },
     { id: 'CARD', label: 'Card', count: counts.card },
     { id: 'DISCOUNTED', label: 'Discounted', count: counts.discounted },
+    { id: 'VOIDED', label: 'Voided', count: counts.voided },
   ];
 
   return (

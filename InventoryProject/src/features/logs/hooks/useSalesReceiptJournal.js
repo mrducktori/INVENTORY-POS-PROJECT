@@ -160,12 +160,16 @@ export const useSalesReceiptJournal = () => {
       }
       if (statusScope === 'DISCOUNTED') {
         filters.discounted = true;
+      } else if (statusScope === 'VOIDED') {
+        filters.status = 'VOIDED';
       }
-      if (datePreset === 'RECENT') {
+      if (datePreset === 'RECENT' && statusScope !== 'VOIDED') {
         filters.skip_count = true;
       }
 
-      const limitParam = datePreset === 'RECENT'
+      const limitParam = statusScope === 'VOIDED'
+        ? 'all'
+        : datePreset === 'RECENT'
         ? (Number(fetchLimit) || 250)
         : (fetchLimit === 'all' ? 'all' : Number(fetchLimit) || 250);
       const result = await getSales(filters, limitParam, 1);
@@ -204,11 +208,14 @@ export const useSalesReceiptJournal = () => {
     let today = 0;
     const byMethod = { CASH: 0, GCASH: 0, MAYA: 0, QRPH: 0, CARD: 0 };
     let discounted = 0;
+    let voided = 0;
 
     sales.forEach((s) => {
       if (isSaleToday(s.created_at)) today += 1;
       Object.keys(byMethod).forEach((id) => { if (saleUsesMethod(s, id)) byMethod[id] += 1; });
       if (Number(s.discount_amount || 0) > 0) discounted += 1;
+      const st = String(s.void_info?.action_type === 'REFUND' ? 'REFUNDED' : s.void_info ? 'VOIDED' : s.status || 'COMPLETED').toUpperCase();
+      if (st === 'VOIDED' || st === 'REFUNDED' || st === 'RETURNED') voided += 1;
     });
 
     return {
@@ -222,6 +229,7 @@ export const useSalesReceiptJournal = () => {
       qrph: byMethod.QRPH,
       card: byMethod.CARD,
       discounted,
+      voided,
     };
   }, [sales, totalServerCount, datePreset, isSaleToday]);
 
@@ -298,6 +306,10 @@ export const useSalesReceiptJournal = () => {
         if (statusScope === 'TODAY' && !isSaleToday(sale.created_at)) return false;
         if (PAYMENT_FILTER_IDS.has(statusScope) && !saleUsesMethod(sale, statusScope)) return false;
         if (statusScope === 'DISCOUNTED' && Number(sale.discount_amount || 0) <= 0) return false;
+        if (statusScope === 'VOIDED') {
+          const st = String(sale.void_info ? 'VOIDED' : sale.status || 'COMPLETED').toUpperCase();
+          if (st !== 'VOIDED' && st !== 'REFUNDED' && st !== 'RETURNED') return false;
+        }
       }
 
       if (debouncedSearch) {

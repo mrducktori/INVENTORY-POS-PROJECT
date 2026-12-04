@@ -1,6 +1,6 @@
 import express from 'express';
 import { supabase } from "../config/supabaseClient.js";
-import { toManilaStartOfDay, toManilaEndOfDay, getManilaDateOnly, getManilaDateString } from "../utils/dateUtils.js";
+import { toManilaStartOfDay, toManilaEndOfDay, getManilaDateOnly, getManilaDateString, parseUTCDate } from "../utils/dateUtils.js";
 import { requireRole } from "../middleware/authMiddleware.js";
 import { requirePermission } from "../middleware/permissionMiddleware.js";
 import * as posOperationsService from "../services/posOperationsService.js";
@@ -35,7 +35,8 @@ export const resolveSalesDateWindow = ({ period, start_date, end_date, date, yea
   if (normPeriod === 'custom' || start_date || end_date) {
     const startOnly = (start_date ? toManilaStartOfDay(start_date).slice(0, 10) : null) ||
       (end_date ? toManilaStartOfDay(end_date).slice(0, 10) : todayStr);
-    const endOnly = (end_date ? toManilaEndOfDay(end_date).slice(0, 10) : null) || startOnly;
+    const rawEnd = (end_date ? toManilaEndOfDay(end_date).slice(0, 10) : null) || (start_date ? todayStr : startOnly);
+    const endOnly = rawEnd < startOnly ? startOnly : rawEnd;
     return {
       period: 'custom',
       startStr: `${startOnly}T00:00:00+08:00`,
@@ -246,12 +247,88 @@ const resolveOrderTypeFromNotes = (notes) => {
   return 'DINE_IN';
 };
 
+const VOID_STATUSES = new Set(['VOIDED', 'REFUNDED', 'RETURNED']);
+
+export const resolveSaleDerivedStatus = (sale, voidsMap = {}) => {
+  const voidInfo = voidsMap?.[sale?.id] || sale?.void_info || null;
+  if (voidInfo) {
+    return (
+      voidInfo.status ||
+      (voidInfo.action_type === 'VOID'
+        ? 'VOIDED'
+        : voidInfo.action_type === 'REFUND'
+        ? 'REFUNDED'
+        : 'RETURNED')
+    );
+  }
+  return String(sale?.status || 'COMPLETED').toUpperCase();
+};
+
+export const isSaleVoidedOrRefunded = (sale, voidsMap = {}) =>
+  VOID_STATUSES.has(resolveSaleDerivedStatus(sale, voidsMap));
+
+export const matchesSaleSearch = (sale, rawSearch = '', voidInfo = null) => {
+  const cleanTerm = String(rawSearch || '').trim().toLowerCase().replace(/^#/, '');
+  if (!cleanTerm) return true;
+
+  const receiptNum = String(sale?.receipt_number || '').toLowerCase();
+  const fullId = String(sale?.id || '').toLowerCase();
+  const staffName = String(sale?.users?.name || sale?.users?.username || '').toLowerCase();
+  const paymentMethod = String(sale?.payment_method || '').toLowerCase();
+  const txRef = String(sale?.transaction_reference || '').toLowerCase();
+  const notes = String(sale?.notes || '').toLowerCase();
+  const vInfo = voidInfo || sale?.void_info || null;
+  const voidReason = String(vInfo?.reason || '').toLowerCase();
+  const voidApprover = String(vInfo?.approved_by_name || '').toLowerCase();
+  const voidRequester = String(vInfo?.requested_by_name || '').toLowerCase();
+
+  const matchesId = cleanTerm.length >= 6 && fullId.startsWith(cleanTerm);
+
+  if (
+    receiptNum.includes(cleanTerm) ||
+    matchesId ||
+    staffName.includes(cleanTerm) ||
+    paymentMethod.includes(cleanTerm) ||
+    txRef.includes(cleanTerm) ||
+    notes.includes(cleanTerm) ||
+    voidReason.includes(cleanTerm) ||
+    voidApprover.includes(cleanTerm) ||
+    voidRequester.includes(cleanTerm)
+  ) {
+    return true;
+  }
+
+  return (sale?.sale_items || []).some((item) => {
+    const prodName = String(item.products?.name || item.name || '').toLowerCase();
+    const prodCat = String(item.products?.category || item.category || '').toLowerCase();
+    const cupSize = String(item.cup_size || '').toLowerCase();
+    const notesStr = String(item.notes || '').toLowerCase();
+
+    let addOnsMatch = false;
+    if (Array.isArray(item.add_ons)) {
+      addOnsMatch = item.add_ons.some((ao) => {
+        let parsed = ao;
+        if (typeof ao === 'string') {
+          try { parsed = JSON.parse(ao); } catch { parsed = { name: ao }; }
+        }
+        return String(parsed?.name || '').toLowerCase().includes(cleanTerm);
+      });
+    }
+
+    return (
+      prodName.includes(cleanTerm) ||
+      prodCat.includes(cleanTerm) ||
+      cupSize.includes(cleanTerm) ||
+      notesStr.includes(cleanTerm) ||
+      addOnsMatch
+    );
+  });
+};
+
 const enrichSalesWithMetadata = (rows = [], voidsMap = {}, metaMap = {}) =>
   (rows || []).map((sale) => {
     const voidInfo = voidsMap[sale.id] || null;
-    const derivedStatus = voidInfo
-      ? (voidInfo.status || (voidInfo.action_type === 'VOID' ? 'VOIDED' : voidInfo.action_type === 'REFUND' ? 'REFUNDED' : 'RETURNED'))
-      : (sale.status || 'COMPLETED');
+    const derivedStatus = resolveSaleDerivedStatus(sale, voidsMap);
     const meta = metaMap[sale.id] || null;
     return {
       ...sale,
@@ -262,6 +339,12 @@ const enrichSalesWithMetadata = (rows = [], voidsMap = {}, metaMap = {}) =>
       order_type: sale.order_type || meta?.order_type || resolveOrderTypeFromNotes(sale.notes)
     };
   });
+
+const inIsoWindow = (dateStr, startMs, endMs) => {
+  if (!dateStr) return false;
+  const ms = parseUTCDate(dateStr)?.getTime();
+  return Number.isFinite(ms) && ms >= startMs && ms <= endMs;
+};
 
 router.get('/', async (req, res) => {
   try {
@@ -274,26 +357,33 @@ router.get('/', async (req, res) => {
     const searchParam = (req.query.search || '').trim().toLowerCase();
     const categoryParam = (req.query.category || '').trim();
     const paymentMethodParam = (req.query.payment_method || '').trim();
+    const statusParam = String(req.query.status || '').trim().toUpperCase();
     const discountedOnly = req.query.discounted === 'true';
     const skipCount = req.query.skip_count === 'true';
 
-    const needsInMemoryFilter = Boolean(searchParam || categoryParam);
-
-    const applyFilters = (qb) => {
-      const startDateParam = req.query.start_date || req.query.startDate;
-      const endDateParam = req.query.end_date || req.query.endDate;
-
-      if (startDateParam || endDateParam || req.query.date || req.query.period) {
-        const win = resolveSalesDateWindow({
+    const startDateParam = req.query.start_date || req.query.startDate;
+    const endDateParam = req.query.end_date || req.query.endDate;
+    const hasDateFilter = Boolean(startDateParam || endDateParam || req.query.date || req.query.period);
+    const dateWin = hasDateFilter
+      ? resolveSalesDateWindow({
           period: req.query.period,
           start_date: startDateParam,
           end_date: endDateParam,
           date: req.query.date,
           year: req.query.year
-        });
-        qb = qb.gte('created_at', win.startStr).lte('created_at', win.endStr);
-      }
+        })
+      : null;
 
+    const [voidsMap, metaMap] = await Promise.all([
+      posOperationsService.getVoidRefundMap(),
+      posOperationsService.getSaleMetadataMap()
+    ]);
+    const voidMapIds = Object.keys(voidsMap || {});
+
+    const applyCommonSqlFilters = (qb, { includeDate = true } = {}) => {
+      if (includeDate && dateWin) {
+        qb = qb.gte('created_at', dateWin.startStr).lte('created_at', dateWin.endStr);
+      }
       if (req.query.staff_id) qb = qb.eq('staff_id', req.query.staff_id);
       if (paymentMethodParam && paymentMethodParam.toUpperCase() !== 'ALL') {
         qb = qb.ilike('payment_method', paymentMethodParam);
@@ -310,6 +400,85 @@ router.get('/', async (req, res) => {
       sale_items(id, quantity, unit_price, notes, cup_size, add_ons, products(id, name, category))
     `;
 
+    // Fast path for Voided / Refunded history: pulls all matching voids across full sales history
+    // rather than scanning 50k+ rows linearly.
+    if (statusParam === 'VOIDED' || statusParam === 'REFUNDED') {
+      const nativeVoidQuery = applyCommonSqlFilters(
+        supabase
+          .from('sales')
+          .select(salesSelect)
+          .in('status', ['VOIDED', 'REFUNDED', 'RETURNED'])
+          .order('created_at', { ascending: false }),
+        { includeDate: false }
+      ).limit(2000);
+
+      const chunkQueries = [];
+      for (let i = 0; i < voidMapIds.length; i += 100) {
+        const chunk = voidMapIds.slice(i, i + 100);
+        chunkQueries.push(
+          applyCommonSqlFilters(
+            supabase.from('sales').select(salesSelect).in('id', chunk),
+            { includeDate: false }
+          )
+        );
+      }
+
+      const [nativeRes, ...chunkResults] = await Promise.all([nativeVoidQuery, ...chunkQueries]);
+      if (nativeRes.error) throw nativeRes.error;
+      for (const r of chunkResults) {
+        if (r.error) throw r.error;
+      }
+
+      const byId = new Map();
+      for (const row of nativeRes.data || []) byId.set(row.id, row);
+      for (const r of chunkResults) {
+        for (const row of r.data || []) byId.set(row.id, row);
+      }
+
+      let voidRows = enrichSalesWithMetadata(Array.from(byId.values()), voidsMap, metaMap)
+        .filter((s) => (statusParam === 'REFUNDED' ? s.status === 'REFUNDED' : isSaleVoidedOrRefunded(s, voidsMap)));
+
+      if (dateWin) {
+        const startMs = Date.parse(dateWin.startStr);
+        const endMs = Date.parse(dateWin.endStr);
+        voidRows = voidRows.filter(
+          (s) => inIsoWindow(s.created_at, startMs, endMs) || inIsoWindow(s.void_info?.created_at, startMs, endMs)
+        );
+      }
+      if (categoryParam) {
+        voidRows = voidRows.filter((sale) =>
+          sale.sale_items?.some((item) => item.products?.category === categoryParam)
+        );
+      }
+      if (searchParam) {
+        voidRows = voidRows.filter((sale) => matchesSaleSearch(sale, searchParam, sale.void_info));
+      }
+
+      voidRows.sort((a, b) => {
+        const ta = parseUTCDate(a.void_info?.created_at || a.created_at)?.getTime() || 0;
+        const tb = parseUTCDate(b.void_info?.created_at || b.created_at)?.getTime() || 0;
+        return tb - ta;
+      });
+
+      const totalVoids = voidRows.length;
+      const pagedVoids = voidRows.slice(offset, offset + limit);
+      return res.json({ data: pagedVoids, total: totalVoids, limit, offset });
+    }
+
+    const excludeMapVoidsInJs = statusParam === 'COMPLETED' && voidMapIds.length > 100;
+    const needsInMemoryFilter = Boolean(searchParam || categoryParam || excludeMapVoidsInJs);
+
+    const applyFilters = (qb) => {
+      qb = applyCommonSqlFilters(qb, { includeDate: true });
+      if (statusParam === 'COMPLETED') {
+        qb = qb.or('status.is.null,status.not.in.(VOIDED,REFUNDED,RETURNED)');
+        if (voidMapIds.length > 0 && voidMapIds.length <= 100) {
+          qb = qb.not('id', 'in', `(${voidMapIds.join(',')})`);
+        }
+      }
+      return qb;
+    };
+
     let query = supabase
       .from('sales')
       .select(salesSelect, skipCount ? undefined : { count: 'exact' })
@@ -321,8 +490,24 @@ router.get('/', async (req, res) => {
     const firstBatchLimit = Math.min(effectiveLimit, 1000);
     query = query.range(needsInMemoryFilter ? 0 : offset, (needsInMemoryFilter ? 0 : offset) + firstBatchLimit - 1);
 
-    const { data, error, count } = await query;
+    // Direct indexed lookup for receipt/reference searches so older receipts beyond 5,000 rows are still found.
+    const safeIlike = searchParam.replace(/^#/, '').replace(/[^a-z0-9_-]/gi, '');
+    const directSearchPromise = !categoryParam && safeIlike.length >= 3
+      ? applyFilters(
+          supabase
+            .from('sales')
+            .select(salesSelect)
+            .or(`receipt_number.ilike.%${safeIlike}%,transaction_reference.ilike.%${safeIlike}%`)
+            .order('created_at', { ascending: false })
+            .limit(100)
+        )
+      : Promise.resolve({ data: [], error: null });
+
+    const [{ data, error, count }, directSearchRes] = await Promise.all([query, directSearchPromise]);
     if (error) throw error;
+    if (directSearchRes.error) {
+      console.warn('[sales] direct search fallback skipped:', directSearchRes.error.message);
+    }
 
     let filteredData = data || [];
     let total = skipCount ? filteredData.length : Math.max(count || 0, filteredData.length);
@@ -361,6 +546,21 @@ router.get('/', async (req, res) => {
       }
     }
 
+    if (directSearchRes.data && directSearchRes.data.length > 0) {
+      const seen = new Set(filteredData.map((r) => r.id));
+      for (const extra of directSearchRes.data) {
+        if (!seen.has(extra.id)) {
+          filteredData.push(extra);
+          seen.add(extra.id);
+        }
+      }
+      filteredData.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+    }
+
+    if (excludeMapVoidsInJs) {
+      filteredData = filteredData.filter((s) => !isSaleVoidedOrRefunded(s, voidsMap));
+    }
+
     if (categoryParam) {
       filteredData = filteredData.filter(sale =>
         sale.sale_items?.some(item => item.products?.category === categoryParam)
@@ -368,66 +568,13 @@ router.get('/', async (req, res) => {
     }
 
     if (searchParam) {
-      const cleanTerm = searchParam.replace(/^#/, '');
-      filteredData = filteredData.filter(sale => {
-        const receiptNum = String(sale.receipt_number || '').toLowerCase();
-        const fullId = String(sale.id || '').toLowerCase();
-        const staffName = String(sale.users?.name || sale.users?.username || '').toLowerCase();
-        const paymentMethod = String(sale.payment_method || '').toLowerCase();
-        const txRef = String(sale.transaction_reference || '').toLowerCase();
-        const notes = String(sale.notes || '').toLowerCase();
-
-        // Exact or prefix match for ID (only if searching by ID-like hex string >= 6 chars)
-        const matchesId = cleanTerm.length >= 6 && fullId.startsWith(cleanTerm);
-
-        const matchesTopLevel =
-          receiptNum.includes(cleanTerm) ||
-          matchesId ||
-          staffName.includes(cleanTerm) ||
-          paymentMethod.includes(cleanTerm) ||
-          txRef.includes(cleanTerm) ||
-          notes.includes(cleanTerm);
-
-        if (matchesTopLevel) return true;
-
-        return (sale.sale_items || []).some(item => {
-          const prodName = String(item.products?.name || item.name || '').toLowerCase();
-          const prodCat = String(item.products?.category || item.category || '').toLowerCase();
-          const cupSize = String(item.cup_size || '').toLowerCase();
-          const notesStr = String(item.notes || '').toLowerCase();
-          
-          let addOnsMatch = false;
-          if (Array.isArray(item.add_ons)) {
-            addOnsMatch = item.add_ons.some(ao => {
-              let parsed = ao;
-              if (typeof ao === 'string') {
-                try { parsed = JSON.parse(ao); } catch { parsed = { name: ao }; }
-              }
-              const addOnName = String(parsed?.name || '').toLowerCase();
-              return addOnName.includes(cleanTerm);
-            });
-          }
-
-          return (
-            prodName.includes(cleanTerm) ||
-            prodCat.includes(cleanTerm) ||
-            cupSize.includes(cleanTerm) ||
-            notesStr.includes(cleanTerm) ||
-            addOnsMatch
-          );
-        });
-      });
+      filteredData = filteredData.filter(sale => matchesSaleSearch(sale, searchParam, voidsMap[sale.id] || null));
     }
 
     if (needsInMemoryFilter) {
       total = filteredData.length;
       filteredData = filteredData.slice(offset, offset + limit);
     }
-
-    const [voidsMap, metaMap] = await Promise.all([
-      posOperationsService.getVoidRefundMap(),
-      posOperationsService.getSaleMetadataMap()
-    ]);
 
     res.json({
       data: enrichSalesWithMetadata(filteredData, voidsMap, metaMap),

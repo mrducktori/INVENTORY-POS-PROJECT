@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [POS Void/Refund & Receipt Journal Server Filters - 2026-12-04]
+- **Full History Filtering for Past Voids & Refunds (`server/routes/sales.js`, `src/api/salesApi.js`, `PosVoidRefundSection.jsx`, `useSalesReceiptJournal.js`, `ReceiptJournalToolbar.jsx`)**:
+  - Replaced the hardcoded 40-sale fetch limit in `PosVoidRefundSection.jsx` with server-side pagination, status filtering (`Completed Only`, `Voided & Refunded`, `Refunded Only`, `All`), debounced search (matching receipt #, cashier, items, and void reason/approver), and date range presets/inputs (`All Dates`, `Today`, `7 Days`, `30 Days`, custom `From`/`To`).
+  - Added fast indexed `status=VOIDED` / `status=REFUNDED` querying and direct `receipt_number` / `transaction_reference` search lookup in `GET /api/sales` (`server/routes/sales.js`) so past voids across 50,000+ sales load instantly.
+  - Added a `Voided` quick filter pill in `ReceiptJournalToolbar.jsx` / `useSalesReceiptJournal.js`.
+
 ## [Consistent Date-Only Display Across Purchase Orders & Supplier Portal - 2026-12-04]
 - **Standardized PO & Supplier Dates (`PurchaseOrderForm.jsx`, `PurchaseOrders.jsx`, `ReschedulePOModal.jsx`, `SupplierOrdersTable.jsx`, `SupplierOrderDetailsRow.jsx`, `SupplierReviewPOModal.jsx`, `SupplierOrderActionModals.jsx`, `useSupplierPortal.js`, `auditFormatter.js`)**:
   - Removed the `Expected Time` / `New Expected Time` time pickers from PO creation, PO rescheduling, and Supplier postpone modals so scheduling stays purely date-based.

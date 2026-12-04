@@ -5,6 +5,7 @@ import * as ops from "../services/posOperationsService.js";
 import { isPurchaseOrderOverdue } from "../services/purchasingService.js";
 import { extractGcashReferenceFromText } from "../services/ocrService.js";
 import { resolveRecipeQuantityForSize } from "../services/recipesService.js";
+import { isSaleVoidedOrRefunded, matchesSaleSearch, resolveSaleDerivedStatus } from "../routes/sales.js";
 
 test("relative stock math", () => {
   assert.equal(pos.computeNextProductStock(5, -3), 2);
@@ -405,4 +406,31 @@ test("calculateCartPricingFromCatalog validates add-on suggested straw overrides
       ),
     { status: 400 }
   );
+});
+
+test("void/refund status derivation and search match both native status and void_info records", () => {
+  const voidsMap = {
+    s1: { action_type: "VOID", status: "VOIDED", reason: "Wrong drink prepared", approved_by_name: "Ms. Ortega" },
+    s2: { action_type: "REFUND", status: "REFUNDED", reason: "Spilled order", approved_by_name: "Milkie Ann" }
+  };
+
+  assert.equal(resolveSaleDerivedStatus({ id: "s1", status: "COMPLETED" }, voidsMap), "VOIDED");
+  assert.equal(resolveSaleDerivedStatus({ id: "s2", status: "COMPLETED" }, voidsMap), "REFUNDED");
+  assert.equal(resolveSaleDerivedStatus({ id: "s3", status: "COMPLETED" }, voidsMap), "COMPLETED");
+
+  assert.equal(isSaleVoidedOrRefunded({ id: "s1", status: "COMPLETED" }, voidsMap), true);
+  assert.equal(isSaleVoidedOrRefunded({ id: "s4", status: "VOIDED" }, {}), true);
+  assert.equal(isSaleVoidedOrRefunded({ id: "s3", status: "COMPLETED" }, voidsMap), false);
+
+  const sampleSale = {
+    id: "s1-uuid",
+    receipt_number: "RCP-20261121-64068381",
+    users: { name: "Cashier One" },
+    payment_method: "GCASH",
+    sale_items: [{ products: { name: "Iced Latte", category: "COFFEE" } }]
+  };
+  assert.equal(matchesSaleSearch(sampleSale, "wrong drink", voidsMap.s1), true);
+  assert.equal(matchesSaleSearch(sampleSale, "ortega", voidsMap.s1), true);
+  assert.equal(matchesSaleSearch(sampleSale, "64068381", voidsMap.s1), true);
+  assert.equal(matchesSaleSearch(sampleSale, "unmatched", voidsMap.s1), false);
 });
