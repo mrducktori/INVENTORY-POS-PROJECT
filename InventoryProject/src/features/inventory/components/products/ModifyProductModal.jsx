@@ -2,7 +2,7 @@ import React, { useState, useRef } from 'react';
 import { CATEGORIES } from '../../../../utils/constants';
 import SearchableIngredientSelect from '../../../../components/shared/SearchableIngredientSelect';
 import ProductOptionsEditor, { SizeOfferToggles } from './ProductOptionsEditor';
-import { getEffectiveSizes, isBaseSize, isStandaloneNoSize } from '../../hooks/sizeUtils';
+import { getEffectiveSizes, isBaseSize, isStandaloneNoSize, getSizeVolumeRank } from '../../hooks/sizeUtils';
 import ConfirmModal from '../../../../components/shared/ConfirmModal';
 import { useEscapeGuard } from '../../../../components/shared/useEscapeGuard';
 import UnsavedNotice from '../../../../components/shared/UnsavedNotice';
@@ -304,6 +304,21 @@ const ModifyProductModal = ({
               )}
             </div>
 
+            {message && message.toLowerCase().includes('error') && (
+              <div className="p-3 mb-4 rounded-xl text-xs font-bold flex items-center justify-between bg-red-50 text-red-700 border border-red-200">
+                <span>{message}</span>
+                {onClearMessage && (
+                  <button
+                    type="button"
+                    onClick={onClearMessage}
+                    className="text-xs font-bold uppercase opacity-75 hover:opacity-100 cursor-pointer ml-3 bg-transparent border-none p-0 text-red-700"
+                  >
+                    Dismiss
+                  </button>
+                )}
+              </div>
+            )}
+
             {recipe.length > 0 && (
               <div className="mb-3">
                 <div className="flex flex-wrap gap-1.5 mb-2">
@@ -444,8 +459,17 @@ const ModifyProductModal = ({
                                   </button>
                                   {activeSize && (() => {
                                     const diff = round3((overrideOf(r) === null ? baseQtyOf(r) : round3(overrideOf(r))) - Number(r.quantity_used));
+                                    const activeRank = getSizeVolumeRank(activeSize.name);
+                                    const baseRank = rawBaseObj ? getSizeVolumeRank(rawBaseObj.name) : null;
+                                    const invalidDecrease = diff < 0 && activeRank != null && baseRank != null && activeRank > baseRank;
                                     return (
-                                      <span className={`text-[11px] font-semibold ${diff === 0 ? 'text-gray-400' : 'text-emerald-700'}`}>
+                                      <span className={`text-[11px] font-semibold ${
+                                        invalidDecrease
+                                          ? 'text-red-700'
+                                          : diff === 0
+                                          ? 'text-gray-400'
+                                          : 'text-emerald-700'
+                                      }`}>
                                         {diff === 0 ? '(same as base)' : `(${diff > 0 ? '+' : ''}${diff} ${unitToUse} vs base)`}
                                       </span>
                                     );

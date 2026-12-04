@@ -2,6 +2,25 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Strict Product Duplicate Block & Monotonic Cup-Size Recipe Validation - 2026-12-04]
+- **Restored Hard Duplicate Blocking (`routes/products.js`, `useManageProducts.js`, `docs/database/phase16_restore_product_uniqueness.sql`)**:
+  - Removed exact-duplicate confirmation overrides (`allowExactOverride`, `allowExactDuplicateWithWarning`) so exact same-name + same-category products return `is_hard_duplicate: true` (`409`) regardless of `force_create`/`force_update`, while preserving soft warnings for similar names or cross-category matches.
+  - Archived the empty duplicate `BLUEBERRY BREW` row and added idempotent SQL `phase16_restore_product_uniqueness.sql` recreating `idx_products_unique_active_name_category` (`WHERE is_archived = false`).
+- **Cup-Size Recipe Quantity Validation (`server/utils/sizeUtils.js`, `recipesService.js`, `sizeUtils.js`, `useManageProducts.js`, `ModifyProductModal.jsx`)**:
+  - Added volume-rank monotonic checks (`validateMonotonicSizeQuantities`) across both frontend and backend so larger cup sizes cannot be saved with smaller ingredient quantities than smaller sizes or the Base size (while preserving custom smaller sizes such as `8 OZ < 12 oz`).
+  - Added inline recipe error visibility inside `ModifyProductModal.jsx`'s Recipe Configuration panel, styled invalid downward larger-size deltas in red, and updated `BLUEBERRY BREW`'s `22 oz` override (`10 -> 40 ML`).
+
+## [Demand Forecasting "How This Works" Guide & UI Cleanup - 2026-12-04]
+- **Consolidated Trigger & Structured Guide Modal (`ForecastGuideModal.jsx`, `DemandForecasting.jsx`, `IngredientRestockTab.jsx`, `ProductRestockTab.jsx`, `MenuDemandTab.jsx`, `forecastService.js`)**:
+  - Removed duplicate `How this works` buttons from `IngredientRestockTab.jsx` and `ProductRestockTab.jsx` toolbars, leaving one consistent header trigger in `DemandForecasting.jsx` (and a clean `Open forecast guide` link in `MenuDemandTab.jsx`).
+  - Redesigned `ForecastGuideModal.jsx` into three focused sections (**Sales Forecast**, **Ingredient & Product Restock**, and **Status Indicators**) with `Escape`-key support, scrollable height clamping (`max-h-[88vh]`), accurate seasonal (up to 3 years) and AI adjustment ranges (`-20%` to `+25%`), and stocked-product shelf-life coverage.
+  - Replaced literal formula copy in `forecastService.js` (`method`) and `IngredientRestockTab.jsx` (`Reorder point` tooltip) with plain-English explanations.
+
+## [Multi-Year Historical Seed & Stock Calibration for Stocked Products - 2026-12-04]
+- **Historical Sales Seed (`docs/database/seed_product_stock_history.mjs`)**:
+  - Backfilled idempotent multi-year sales (`2023-01-01..2026-12-03`, marker `[PRODUCT HIST SEED]`) for the 5 stocked products lacking deep history (`Bottled Cold Brew 350ml`, `BLUEBERRY CHEESECAKE`, `CHEESECAKE`, `Butter Croissant`, `Dark Chocolate Cookie`), rebuilt `daily_product_sales` via `refresh_daily_product_sales`, and regenerated nightly forecast insights so all stocked products display 4-week backtest accuracy, trend, and seasonal multipliers alongside `CHOCOLATE CHIP COOKIE`.
+  - Calibrated direct product stock & threshold levels across the 6 stocked products (`BLUEBERRY CHEESECAKE` out of stock `0`, `Butter Croissant` `7` floor `6`, `Bottled Cold Brew 350ml` `10`, `CHOCOLATE CHIP COOKIE` `21`, `CHEESECAKE` `24` showing `3 pcs` spoilage risk, `Dark Chocolate Cookie` `24` healthy) without modifying any ingredient batches.
+
 ## [Supplier Catalog Picker Fix & Product Stock Forecasting View - 2026-12-04]
 - **Searchable, Categorized Catalog Picker (`SearchableIngredientSelect.jsx`, `SupplierFormModal.jsx`, `SupplierCatalogSection.jsx`)**:
   - Replaced the overflowing native `<select>` in `SupplierFormModal.jsx` with the portaled `SearchableIngredientSelect` component so adding raw materials and stocked products never overlaps the modal header.

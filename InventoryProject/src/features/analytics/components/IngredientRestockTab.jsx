@@ -42,7 +42,6 @@ const IngredientRestockTab = ({
   onOpenBatchPO,
   onOrderAllCritical,
   onOpenSingleItemPO,
-  onOpenGuide,
   onRefresh,
 }) => {
   const todayManila = getManilaDateOnly();
@@ -132,19 +131,6 @@ const IngredientRestockTab = ({
                   </button>
                 )
               )}
-
-              <button
-                type="button"
-                onClick={onOpenGuide}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 text-zinc-700 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
-              >
-                <svg className="w-3.5 h-3.5 text-zinc-500 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <circle cx="12" cy="12" r="10" />
-                  <line x1="12" y1="16" x2="12" y2="12" />
-                  <line x1="12" y1="8" x2="12.01" y2="8" />
-                </svg>
-                <span>How this works</span>
-              </button>
 
               <button
                 type="button"
@@ -308,7 +294,7 @@ const IngredientRestockTab = ({
                           <span>Reorder point</span>
                           <SortIcon active={ingSortField === 'reorder_point'} direction={ingSortDirection} />
                         </button>
-                        <InfoTip position="bottom" text="= daily usage × (supplier lead time + 2 safety days). When usable stock falls to this level, it is time to order." />
+                        <InfoTip position="bottom" text="Minimum stock needed to cover supplier delivery lead time plus safety buffer days." />
                       </div>
                     </th>
                     <th className="py-3 px-4 ">

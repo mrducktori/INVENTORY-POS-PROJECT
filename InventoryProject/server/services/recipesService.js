@@ -2,6 +2,7 @@ import { supabase } from "../config/supabaseClient.js";
 import { convertToBaseUnit, canConvertUnit } from "../utils/unitUtils.js";
 import { LIMITS, validateNumberBound, validateTextLength } from "../utils/validationHelper.js";
 import { resolveUnitCost, fetchAllRows } from "../utils/costUtils.js";
+import { effectiveSizes, validateMonotonicSizeQuantities } from "../utils/sizeUtils.js";
 
 const RECIPE_SIZE_OVERRIDES_KEY = "recipe_size_overrides_store";
 let hasNativeRecipeSizeCols = null;
@@ -256,6 +257,55 @@ export const assertRecipeUnitCompatible = async (ingredient_id, recipe_unit) => 
   }
 };
 
+export const assertRecipeSizesMonotonic = async ({
+  product_id,
+  quantity_used,
+  recipe_unit,
+  size_quantities,
+  productData = null,
+  categorySizes = null
+}) => {
+  if (!size_quantities || typeof size_quantities !== "object" || Object.keys(size_quantities).length === 0) {
+    return;
+  }
+
+  let prod = productData;
+  if (!prod && product_id) {
+    const { data, error } = await supabase
+      .from("products")
+      .select("id, category, sizes, hidden_sizes")
+      .eq("id", product_id)
+      .maybeSingle();
+    if (error) throw error;
+    prod = data;
+  }
+  if (!prod) return;
+
+  let catSizes = categorySizes;
+  if (catSizes == null && (!Array.isArray(prod.sizes) || prod.sizes.length === 0) && prod.category) {
+    const { data: catRows, error: catErr } = await supabase
+      .from("category_settings")
+      .select("category, sizes");
+    if (catErr) throw catErr;
+    const targetCat = String(prod.category || "").trim().toUpperCase();
+    const matched = (catRows || []).find((c) => String(c.category || "").trim().toUpperCase() === targetCat);
+    catSizes = Array.isArray(matched?.sizes) ? matched.sizes : [];
+  }
+
+  const resolvedSizes = effectiveSizes(prod, catSizes);
+  const errMsg = validateMonotonicSizeQuantities({
+    sizes: resolvedSizes,
+    baseQty: quantity_used,
+    sizeQuantities: size_quantities,
+    unit: recipe_unit || ""
+  });
+  if (errMsg) {
+    const err = new Error(errMsg);
+    err.status = 400;
+    throw err;
+  }
+};
+
 export const createRecipe = async ({ product_id, ingredient_id, quantity_used, recipe_unit, size_name, size_quantities }) => {
   const validatedQty = validateNumberBound(quantity_used, {
     label: 'Recipe quantity',
@@ -265,6 +315,12 @@ export const createRecipe = async ({ product_id, ingredient_id, quantity_used, r
   });
   const validatedOverrides = validateSizeOverridesInput({ size_name, size_quantities });
   await assertRecipeUnitCompatible(ingredient_id, recipe_unit);
+  await assertRecipeSizesMonotonic({
+    product_id,
+    quantity_used: validatedQty,
+    recipe_unit,
+    size_quantities: validatedOverrides.size_quantities
+  });
 
   const { data: existing } = await supabase
     .from("recipes")
@@ -334,10 +390,29 @@ export const updateRecipe = async (id, { quantity_used, recipe_unit, size_name, 
   const validatedOverrides = hasOverridePayload
     ? validateSizeOverridesInput({ size_name, size_quantities })
     : null;
-  if (recipe_unit) {
-    const { data: current, error: curErr } = await supabase.from("recipes").select("ingredient_id").eq("id", id).maybeSingle();
-    if (curErr) throw curErr;
-    if (current) await assertRecipeUnitCompatible(current.ingredient_id, recipe_unit);
+  const selectCols = hasNativeRecipeSizeCols === false
+    ? "product_id, ingredient_id, recipe_unit"
+    : "product_id, ingredient_id, recipe_unit, size_quantities";
+  let currentRes = await supabase.from("recipes").select(selectCols).eq("id", id).maybeSingle();
+  if (currentRes.error && isMissingColumnError(currentRes.error)) {
+    hasNativeRecipeSizeCols = false;
+    currentRes = await supabase.from("recipes").select("product_id, ingredient_id, recipe_unit").eq("id", id).maybeSingle();
+  }
+  if (currentRes.error) throw currentRes.error;
+  const current = currentRes.data;
+  if (current && recipe_unit) {
+    await assertRecipeUnitCompatible(current.ingredient_id, recipe_unit);
+  }
+  if (current?.product_id) {
+    const effectiveSizeQuantities = hasOverridePayload
+      ? validatedOverrides.size_quantities
+      : ((await getRecipeSizeOverridesMap())[id]?.size_quantities ?? current.size_quantities ?? null);
+    await assertRecipeSizesMonotonic({
+      product_id: current.product_id,
+      quantity_used: validatedQty,
+      recipe_unit: recipe_unit !== undefined ? recipe_unit : current.recipe_unit,
+      size_quantities: effectiveSizeQuantities
+    });
   }
 
   const baseUpdate = { quantity_used: validatedQty };

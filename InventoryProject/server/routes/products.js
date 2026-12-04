@@ -3,7 +3,7 @@ import { supabase } from "../config/supabaseClient.js";
 import { logAudit } from "../utils/auditHelper.js";
 import { checkCompositeDuplicate } from "../utils/stringHelper.js";
 import { LIMITS, validateNumberBound, validateTextLength } from "../utils/validationHelper.js";
-import { recalculateProductEstimatedCost, createRecipe, validateSizeOverridesInput, assertRecipeUnitCompatible } from "../services/recipesService.js";
+import { recalculateProductEstimatedCost, createRecipe, validateSizeOverridesInput, assertRecipeUnitCompatible, assertRecipeSizesMonotonic } from "../services/recipesService.js";
 import { invalidateAnalyticsCache } from "./analytics.js";
 import { requireRole } from "../middleware/authMiddleware.js";
 import { requirePermission } from "../middleware/permissionMiddleware.js";
@@ -232,21 +232,28 @@ const validateProductInput = (body, { isUpdate = false } = {}) => {
 };
 
 const findProductDuplicateConflict = async ({ name, category, excludeId = null, force = false }) => {
-  if (force) return null;
   const { data: existingProducts, error } = await supabase
     .from("products")
     .select("id, name, category, is_archived");
   if (error) throw error;
 
-  const dup = checkCompositeDuplicate(name, category, existingProducts || [], excludeId, {
-    allowExactDuplicateWithWarning: true
-  });
+  const dup = checkCompositeDuplicate(name, category, existingProducts || [], excludeId);
   if (!dup) return null;
 
   const archivedNote = dup.isArchived ? ' (archived)' : '';
-  const errorMsg = dup.reason === 'SAME_NAME_SAME_CATEGORY'
-    ? `A product named "${dup.matchName}"${archivedNote} already exists under category "${dup.matchCategory}".`
-    : dup.reason === 'SAME_NAME_DIFF_CATEGORY'
+  if (dup.isHardDuplicate) {
+    return {
+      status: 409,
+      body: {
+        error: `A product named "${dup.matchName}"${archivedNote} already exists under category "${dup.matchCategory}". Duplicate products in the same category are not allowed.`,
+        is_hard_duplicate: true
+      }
+    };
+  }
+
+  if (force) return null;
+
+  const errorMsg = dup.reason === 'SAME_NAME_DIFF_CATEGORY'
     ? `A product named "${dup.matchName}"${archivedNote} already exists under category "${dup.matchCategory}".`
     : `A product with a similar name ("${dup.matchName}" in "${dup.matchCategory}") already exists.`;
   return {
@@ -333,6 +340,16 @@ router.post('/', requireFeature('ManageProducts'), requirePermission('ManageProd
       }
       for (const r of validated.initial_recipes) {
         await assertRecipeUnitCompatible(r.ingredient_id, r.recipe_unit);
+        await assertRecipeSizesMonotonic({
+          productData: {
+            category: validated.category,
+            sizes: validated.sizes,
+            hidden_sizes: validated.hidden_sizes
+          },
+          quantity_used: r.quantity_used,
+          recipe_unit: r.recipe_unit,
+          size_quantities: r.size_quantities
+        });
       }
     }
 

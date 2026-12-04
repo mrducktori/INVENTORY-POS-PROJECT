@@ -1,40 +1,102 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 
-const POINTS = [
-  'We look at what each item sold every day for the last 8 weeks.',
-  'We work out the average for each weekday, so a busy Friday is expected to stay busy.',
-  'We adjust for the trend: are the last 4 weeks selling more or less than the 4 weeks before?',
-  'We adjust for the season, using what happened at this time last year (when we have that history).',
-  'The result is the number of cups/orders we expect each day, and the total for the next 7 days.',
-  'Accuracy is measured, not guessed: we check what we would have predicted for each of the last 4 weeks and compare it with what you really sold.',
-  'New items or items with few sales show "Not enough data" instead of a made-up number.',
-  'The numbers come from your own sales history. Each night an AI reads the results plus upcoming holidays and may nudge a forecast up or down by at most 10%, with a reason. It never invents sales.',
-  'Ingredients: expected daily use comes from the forecast and your recipes. Reorder point = daily usage × (supplier lead time + 2 safety days). Expired stock is never counted.',
-  '"Can\'t make" means some stock is left, but not enough for one serving of a product that needs it (for example a product needs 20 g and only 13 g is left). Stock above zero is not always enough, so order it.',
-  '"Not used" means no active product uses this ingredient, so do not reorder it. Consider selling it or using it up.',
-  'Expiry levels: Watch (7-14 days left) means keep an eye on it; Use first (3-6 days) means use it before newer stock; Use today (0-2 days) means use it now; Expired means it can no longer be used and is not counted.',
-  'Items from different suppliers become separate POs, so each supplier can accept, decline or propose a new date on their own.',
+const SECTIONS = [
+  {
+    title: 'Sales Forecast',
+    items: [
+      {
+        label: 'Weekday & Trend Baseline',
+        detail:
+          'Learns each menu item and stocked product’s typical volume by day of the week across the last 8 weeks (including quiet zero-sale days), then adjusts for momentum over the past 4 weeks.',
+      },
+      {
+        label: 'Multi-Year Seasonality & Events',
+        detail:
+          'Compares up to 3 prior years around the same calendar dates to capture campus holidays and seasonal shifts. Nightly AI notes explain drivers and may refine estimates (usually within 10%, or up to -20% to +25% for Special Dates).',
+      },
+      {
+        label: 'Verified Accuracy',
+        detail:
+          'Backtests the model 4 weeks in the past against what actually sold. New products without enough sales history display "Not enough data" instead of guessing.',
+      },
+    ],
+  },
+  {
+    title: 'Ingredient & Product Restock',
+    items: [
+      {
+        label: 'Ingredients vs. Stocked Products',
+        detail:
+          'Raw material demand is derived from recipe usage across forecasted menu items; direct stocked products (pastries and bottled drinks) track finished-unit demand directly against on-hand stock.',
+      },
+      {
+        label: 'Lead Time & Shelf-Life Caps',
+        detail:
+          'Reorder alerts account for each supplier’s delivery lead time plus a safety buffer. Perishable stocked products also cap suggested orders by shelf life and flag excess inventory at risk of spoiling.',
+      },
+      {
+        label: 'Supplier-Split Purchase Orders',
+        detail:
+          'Batch orders group automatically by supplier into separate Purchase Orders so each vendor can confirm pricing, quantity, and delivery schedule independently.',
+      },
+    ],
+  },
 ];
 
-const ForecastGuideModal = ({ isOpen, onClose, method }) => {
+const BADGE_LEGEND = [
+  {
+    name: 'Order / Restock now',
+    desc: 'Stock is out or below delivery lead-time coverage.',
+  },
+  {
+    name: "Can't make",
+    desc: 'Usable stock left is less than one serving of an active recipe.',
+  },
+  {
+    name: 'Not used',
+    desc: 'Ingredient is not assigned to any active recipe — avoid reordering.',
+  },
+  {
+    name: 'Expiry Stages (FEFO)',
+    desc: 'Use today (0-2d), Use first (3-6d), Watch (7-14d); expired batches are excluded from usable stock.',
+  },
+];
+
+const ForecastGuideModal = ({ isOpen, onClose }) => {
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[99999] overflow-y-auto flex justify-center items-start pt-8 sm:pt-12 md:pt-16 pb-12 p-4 bg-black/60 backdrop-blur-xs animate-[modalBackdropFadeIn_0.2s_ease-out]"
+      className="fixed inset-0 z-[99999] overflow-y-auto flex justify-center items-start pt-8 sm:pt-12 md:pt-14 pb-12 p-4 bg-black/60 backdrop-blur-xs animate-[modalBackdropFadeIn_0.2s_ease-out]"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div
-        className="bg-white rounded-2xl shadow-2xl border border-zinc-200 w-full max-w-xl overflow-hidden flex flex-col animate-[modalPopIn_0.25s_cubic-bezier(0.16,1,0.3,1)]"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="forecast-guide-title"
+        className="bg-white rounded-2xl shadow-2xl border border-zinc-200 w-full max-w-2xl max-h-[88vh] overflow-hidden flex flex-col animate-[modalPopIn_0.25s_cubic-bezier(0.16,1,0.3,1)]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-6 py-4 bg-zinc-900 text-white flex items-center justify-between">
+        <div className="px-6 py-4 bg-zinc-900 text-white flex items-center justify-between shrink-0">
           <div>
-            <h3 className="m-0 text-base font-bold">How the forecast works</h3>
-            <p className="m-0 text-xs text-zinc-400 mt-0.5">In plain words</p>
+            <h3 id="forecast-guide-title" className="m-0 text-base font-bold">
+              How Demand Forecasting Works
+            </h3>
+            <p className="m-0 text-xs text-zinc-400 mt-0.5">
+              Plain-English guide to sales predictions, restock alerts, and inventory statuses
+            </p>
           </div>
           <button
             type="button"
@@ -47,13 +109,53 @@ const ForecastGuideModal = ({ isOpen, onClose, method }) => {
             </svg>
           </button>
         </div>
-        <div className="p-6 space-y-3">
-          {method && <p className="m-0 text-sm font-semibold text-zinc-800">{method}</p>}
-          <ul className="m-0 pl-5 space-y-2 text-sm text-zinc-700 list-disc">
-            {POINTS.map((p) => (
-              <li key={p}>{p}</li>
-            ))}
-          </ul>
+
+        <div className="p-6 overflow-y-auto space-y-5 min-h-0 flex-1">
+          {SECTIONS.map((sec) => (
+            <section key={sec.title} className="space-y-2.5">
+              <h4 className="m-0 text-xs font-bold uppercase tracking-wider text-zinc-500">
+                {sec.title}
+              </h4>
+              <div className="grid grid-cols-1 gap-2.5">
+                {sec.items.map((item) => (
+                  <div
+                    key={item.label}
+                    className="p-3.5 rounded-xl bg-zinc-50 border border-zinc-200/80"
+                  >
+                    <div className="text-xs font-bold text-zinc-900">{item.label}</div>
+                    <p className="m-0 mt-1 text-xs leading-relaxed text-zinc-600">{item.detail}</p>
+                  </div>
+                ))}
+              </div>
+            </section>
+          ))}
+
+          <section className="space-y-2.5">
+            <h4 className="m-0 text-xs font-bold uppercase tracking-wider text-zinc-500">
+              Status Indicators
+            </h4>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {BADGE_LEGEND.map((b) => (
+                <div
+                  key={b.name}
+                  className="p-3 rounded-xl border border-zinc-200 bg-white"
+                >
+                  <div className="text-xs font-bold text-zinc-900">{b.name}</div>
+                  <div className="mt-0.5 text-xs text-zinc-600 leading-snug">{b.desc}</div>
+                </div>
+              ))}
+            </div>
+          </section>
+        </div>
+
+        <div className="px-6 py-3.5 bg-zinc-50 border-t border-zinc-200 flex justify-end shrink-0">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2 rounded-lg bg-zinc-900 hover:bg-black text-white text-xs font-bold uppercase tracking-wider cursor-pointer transition-colors"
+          >
+            Got it
+          </button>
         </div>
       </div>
     </div>,

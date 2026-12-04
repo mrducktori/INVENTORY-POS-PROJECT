@@ -6,6 +6,7 @@ import { INPUT_LIMITS, validateAmountInput } from '../../../utils/validationUtil
 import { getRecipesByProduct, createRecipe, updateRecipe, deleteRecipe } from '../../../api/recipesApi';
 import { getIngredients } from '../../../api/inventoryApi';
 import { getCategorySettings, extractCategoryNames } from '../../../api/categorySettingsApi';
+import { getEffectiveSizes, isStandaloneNoSize, validateMonotonicSizeQuantities } from './sizeUtils';
 
 export const useManageProducts = () => {
   const [viewMode, setViewMode] = useState('ADD'); 
@@ -350,9 +351,7 @@ export const useManageProducts = () => {
     }
 
     if (!forceCreate) {
-      const similarityMatch = checkDuplicateOrSimilar(formData.name, products, null, trimmedCategory, {
-        allowExactOverride: true
-      });
+      const similarityMatch = checkDuplicateOrSimilar(formData.name, products, null, trimmedCategory);
       if (similarityMatch?.isHardDuplicate) {
         setMessage(`Error: "${similarityMatch.matchName}" already exists under category "${similarityMatch.matchCategory}". Duplicate items in the same category are not allowed.`);
         return;
@@ -360,14 +359,10 @@ export const useManageProducts = () => {
       if (similarityMatch) {
         setConfirmConfig({
           isOpen: true,
-          title: similarityMatch.isSameCategoryExact
-            ? 'Duplicate Product Name'
-            : similarityMatch.isDifferentCategory
+          title: similarityMatch.isDifferentCategory
             ? 'Same Name in Different Category'
             : 'Similar Product Detected',
-          message: similarityMatch.isSameCategoryExact
-            ? `WARNING: "${similarityMatch.matchName}" already exists under "${similarityMatch.matchCategory}". Are you sure you want to add another entry with this name?`
-            : similarityMatch.isDifferentCategory
+          message: similarityMatch.isDifferentCategory
             ? `WARNING: "${similarityMatch.matchName}" already exists in category "${similarityMatch.matchCategory}". Are you sure you want to add it under "${trimmedCategory}"?`
             : `WARNING: The product "${similarityMatch.matchName}" (${similarityMatch.matchCategory}) sounds very similar to what you're adding. Are you sure you want to proceed?`,
           onConfirm: () => {
@@ -598,9 +593,7 @@ export const useManageProducts = () => {
       sameKey(trimmedCategory || 'GENERAL') === sameKey(selectedProduct.category || 'GENERAL');
 
     if (!forceUpdate && !identityUnchanged) {
-      const similarityMatch = checkDuplicateOrSimilar(editName, products, selectedProduct.id, trimmedCategory, {
-        allowExactOverride: true
-      });
+      const similarityMatch = checkDuplicateOrSimilar(editName, products, selectedProduct.id, trimmedCategory);
       if (similarityMatch?.isHardDuplicate) {
         setMessage(`Error: "${similarityMatch.matchName}" already exists under category "${similarityMatch.matchCategory}". Duplicate items in the same category are not allowed.`);
         return;
@@ -608,14 +601,10 @@ export const useManageProducts = () => {
       if (similarityMatch) {
         setConfirmConfig({
           isOpen: true,
-          title: similarityMatch.isSameCategoryExact
-            ? 'Duplicate Product Name'
-            : similarityMatch.isDifferentCategory
+          title: similarityMatch.isDifferentCategory
             ? 'Same Name in Different Category'
             : 'Similar Product Detected',
-          message: similarityMatch.isSameCategoryExact
-            ? `WARNING: "${similarityMatch.matchName}" already exists under "${similarityMatch.matchCategory}". Do you still want to save this product with the same name?`
-            : similarityMatch.isDifferentCategory
+          message: similarityMatch.isDifferentCategory
             ? `WARNING: "${similarityMatch.matchName}" already exists in category "${similarityMatch.matchCategory}". Do you still want to update this product under "${trimmedCategory}"?`
             : `WARNING: The name sounds very similar to an existing product "${similarityMatch.matchName}" (${similarityMatch.matchCategory}). Do you still want to update?`,
           onConfirm: () => {
@@ -756,7 +745,15 @@ export const useManageProducts = () => {
     setEditAddOns(prev => prev.map((ao, i) => (i === index ? { ...ao, ...patch } : ao)));
   };
 
-  const parseSizeQuantitiesInput = (rawMap) => {
+  const getActiveSizesForEdit = () => {
+    if (isStandaloneNoSize(editHiddenSizes)) return [];
+    const eff = getEffectiveSizes(editSizes, categorySettings, editCategory);
+    const hidden = new Set((editHiddenSizes || []).map((n) => String(n).trim().toLowerCase()));
+    const visible = eff.filter((s) => !s?.is_hidden && !hidden.has(String(s?.name || '').trim().toLowerCase()));
+    return visible.length > 0 ? visible : eff;
+  };
+
+  const parseSizeQuantitiesInput = (rawMap, { baseQty = null, unit = '' } = {}) => {
     const clean = {};
     if (!rawMap || typeof rawMap !== 'object') return { valid: true, map: null };
     for (const [sizeName, rawVal] of Object.entries(rawMap)) {
@@ -769,7 +766,17 @@ export const useManageProducts = () => {
       if (!check.valid) return { valid: false, error: check.error };
       clean[sizeName] = check.numericValue;
     }
-    return { valid: true, map: Object.keys(clean).length > 0 ? clean : null };
+    const cleanMap = Object.keys(clean).length > 0 ? clean : null;
+    if (cleanMap && baseQty != null) {
+      const monoErr = validateMonotonicSizeQuantities({
+        sizes: getActiveSizesForEdit(),
+        baseQty,
+        sizeQuantities: cleanMap,
+        unit
+      });
+      if (monoErr) return { valid: false, error: monoErr };
+    }
+    return { valid: true, map: cleanMap };
   };
 
   const handleAddRecipeItem = async (e) => {
@@ -792,16 +799,16 @@ export const useManageProducts = () => {
       return;
     }
 
-    const sizeQtyRes = parseSizeQuantitiesInput(newRecipeItem.size_quantities);
-    if (!sizeQtyRes.valid) {
-      setMessage('Error: ' + sizeQtyRes.error);
-      setTimeout(() => setMessage(''), 3500);
-      return;
-    }
-
     const qty = qtyCheck.numericValue;
     const ingredient = allIngredients.find(i => i.id === newRecipeItem.ingredient_id);
     const unit = (newRecipeItem.input_unit || ingredient?.unit || '').toUpperCase();
+
+    const sizeQtyRes = parseSizeQuantitiesInput(newRecipeItem.size_quantities, { baseQty: qty, unit });
+    if (!sizeQtyRes.valid) {
+      setMessage('Error: ' + sizeQtyRes.error);
+      setTimeout(() => setMessage(''), 4500);
+      return;
+    }
 
     try {
       setIsProcessing(true);
@@ -838,10 +845,13 @@ export const useManageProducts = () => {
       return false;
     }
 
-    const sizeQtyRes = parseSizeQuantitiesInput(sizeQuantities);
+    const sizeQtyRes = parseSizeQuantitiesInput(sizeQuantities, {
+      baseQty: qtyCheck.numericValue,
+      unit: (recipeUnit || '').toUpperCase()
+    });
     if (!sizeQtyRes.valid) {
       setMessage('Error: ' + sizeQtyRes.error);
-      setTimeout(() => setMessage(''), 3500);
+      setTimeout(() => setMessage(''), 4500);
       return false;
     }
 

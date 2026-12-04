@@ -5,6 +5,7 @@ import * as ops from "../services/posOperationsService.js";
 import { isPurchaseOrderOverdue } from "../services/purchasingService.js";
 import { extractGcashReferenceFromText } from "../services/ocrService.js";
 import { resolveRecipeQuantityForSize } from "../services/recipesService.js";
+import { getSizeVolumeRank, validateMonotonicSizeQuantities } from "../utils/sizeUtils.js";
 import { isSaleVoidedOrRefunded, matchesSaleSearch, resolveSaleDerivedStatus } from "../routes/sales.js";
 import { reconcileStockMovementsWithVoids } from "../../src/features/reports/utils/stockMovementReconcile.js";
 
@@ -557,4 +558,59 @@ test("reconcileStockMovementsWithVoids replaces/reclassifies voided sale deducti
   );
   assert.match(wasteRows.find((w) => w.name === "FRESH MILK").reason, /RCP-1001/);
   assert.equal(wasteRows.find((w) => w.name === "Butter Croissant").directionLabel, "Void (Wastage)");
+});
+
+test("validateMonotonicSizeQuantities blocks larger cup sizes below smaller sizes and allows valid overrides", () => {
+  const sizes = [{ name: "12 oz" }, { name: "16 oz" }, { name: "22 oz" }, { name: "8 OZ" }];
+  assert.ok(getSizeVolumeRank("8 OZ") < getSizeVolumeRank("12 oz"));
+  assert.ok(getSizeVolumeRank("16 oz") < getSizeVolumeRank("22 oz"));
+
+  // Valid ascending amounts across 8 OZ -> Base (12 oz) -> 16 oz -> 22 oz
+  assert.equal(
+    validateMonotonicSizeQuantities({
+      sizes,
+      baseQty: 20,
+      sizeQuantities: { "8 OZ": 10, "16 oz": 30, "22 oz": 40 },
+      unit: "ML"
+    }),
+    null
+  );
+
+  // Intermediate size can be saved before customizing larger sizes yet
+  assert.equal(
+    validateMonotonicSizeQuantities({
+      sizes,
+      baseQty: 20,
+      sizeQuantities: { "16 oz": 30 },
+      unit: "ML"
+    }),
+    null
+  );
+
+  // Reject 22 oz (10 ML) < 16 oz (30 ML)
+  const errLargerTooSmall = validateMonotonicSizeQuantities({
+    sizes,
+    baseQty: 20,
+    sizeQuantities: { "16 oz": 30, "22 oz": 10 },
+    unit: "ML"
+  });
+  assert.match(errLargerTooSmall, /22 oz quantity \(10 ML\) cannot be smaller than 16 oz \(30 ML\)/);
+
+  // Reject Base (12 oz) raised above configured 16 oz
+  const errBaseTooLarge = validateMonotonicSizeQuantities({
+    sizes,
+    baseQty: 35,
+    sizeQuantities: { "16 oz": 30 },
+    unit: "ML"
+  });
+  assert.match(errBaseTooLarge, /16 oz quantity \(30 ML\) cannot be smaller than Base \(12 oz\) \(35 ML\)/);
+
+  // Reject smaller 8 OZ exceeding Base (12 oz)
+  const errSmallTooLarge = validateMonotonicSizeQuantities({
+    sizes,
+    baseQty: 20,
+    sizeQuantities: { "8 OZ": 25 },
+    unit: "ML"
+  });
+  assert.match(errSmallTooLarge, /Base \(12 oz\) quantity \(20 ML\) cannot be smaller than 8 OZ \(25 ML\)/);
 });

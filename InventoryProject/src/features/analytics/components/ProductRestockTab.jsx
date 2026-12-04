@@ -33,7 +33,6 @@ const ProductRestockTab = ({
   onOrderAllCritical,
   onOpenSingleItemPO,
   onOpenForecastDetail,
-  onOpenGuide,
   onRefresh,
 }) => {
   const totalPages = Math.max(1, Math.ceil(filteredProductStock.length / pageSize));
@@ -138,19 +137,6 @@ const ProductRestockTab = ({
                   </button>
                 )
               )}
-
-              <button
-                type="button"
-                onClick={onOpenGuide}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 text-zinc-700 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
-              >
-                <svg className="w-3.5 h-3.5 text-zinc-500 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <circle cx="12" cy="12" r="10" />
-                  <line x1="12" y1="16" x2="12" y2="12" />
-                  <line x1="12" y1="8" x2="12.01" y2="8" />
-                </svg>
-                <span>How this works</span>
-              </button>
 
               <button
                 type="button"
@@ -447,6 +433,13 @@ const ProductRestockTab = ({
                                 Order
                               </button>
                             )}
+                            <button
+                              type="button"
+                              onClick={() => onOpenForecastDetail(item.product_id)}
+                              className="px-2.5 py-1.5 rounded-lg bg-zinc-100 hover:bg-zinc-200 text-zinc-800 text-xs font-semibold transition-colors cursor-pointer"
+                            >
+                              See charts
+                            </button>
                           </div>
                         </td>
                       </tr>

@@ -583,16 +583,24 @@ const callGeminiGcashOcr = async ({ base64Data, mimeType }) => {
   if (apiKeys.length === 0) return null;
 
   const targetModel = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
-  const prompt = `Extract payment receipt fields from this Philippine GCash screenshot or receipt image.
+  const prompt = `Extract payment fields from this Philippine e-wallet / bank transfer screenshot (GCash, Maya, MariBank, GoTyme, BPI, BDO, other InstaPay/PESONet banks).
 Return ONLY valid JSON matching:
 {
+  "provider": "GCASH" | "MAYA" | "MARIBANK" | "OTHER" | null,
   "reference_number": string | null,
+  "instapay_reference": string | null,
   "amount": number | null,
   "sender_name": string | null,
+  "recipient_name": string | null,
   "date_time": string | null,
   "raw_text": string | null
 }
-Strip spaces inside reference_number (e.g. "0012 345 678901" -> "0012345678901").`;
+Rules:
+- provider = the app that produced the screenshot (GCash = blue receipt with "Ref No." and "Sent via GCash"; Maya = green "maya" logo; MariBank = orange "Transaction Details" with "Reference Number").
+- reference_number = the app's own main transaction reference: GCash "Ref No." (13 digits); Maya "Reference ID" (letters+digits); MariBank "Reference Number"; other banks their reference/trace no.
+- instapay_reference = the "InstaPay Ref. No" / trace number only if shown separately, else null.
+- Strip all spaces and dashes inside references (e.g. "1048 017 906347" -> "1048017906347", "D966 834A 65DC" -> "D966834A65DC").
+- amount = the principal amount transferred as a positive number, WITHOUT the transfer fee (e.g. "- ₱290.00" with "Transfer Fee ₱10.00" -> 290).`;
 
   const requestBody = {
     contents: [{ parts: [{ text: prompt }, { inlineData: { mimeType, data: base64Data } }] }],
@@ -623,25 +631,30 @@ Strip spaces inside reference_number (e.g. "0012 345 678901" -> "0012345678901")
 
 export const scanGcashReceipt = async ({ base64Image = null, mimeType = null } = {}) => {
   if (!base64Image || !String(base64Image).trim()) {
-    throw createHttpError(400, "Please upload a GCash receipt screenshot to scan.");
+    throw createHttpError(400, "Please upload a payment receipt screenshot to scan.");
   }
   const validatedImage = validateImageInput(base64Image, mimeType);
   const vision = await callGeminiGcashOcr(validatedImage);
   const warnings = [];
-  let ref = vision?.reference_number ? String(vision.reference_number).replace(/\s+/g, "").trim() : "";
+  const cleanRef = (v) => (v ? String(v).replace(/[\s-]+/g, "").trim().slice(0, 60) : "");
+  let ref = cleanRef(vision?.reference_number);
   if (!ref && vision?.raw_text) {
     ref = extractGcashReferenceFromText(vision.raw_text) || "";
   }
   if (!vision) {
-    warnings.push("OCR service unavailable right now. Please enter the GCash Reference # manually.");
+    warnings.push("OCR service unavailable right now. Please enter the Reference # manually.");
   } else if (!ref) {
-    warnings.push("Could not clearly read a GCash Reference # from this image. Please verify or enter it manually.");
+    warnings.push("Could not clearly read a Reference # from this image. Please verify or enter it manually.");
   }
 
   return {
     engine: vision ? "gemini_vision" : "unavailable",
+    provider: ["GCASH", "MAYA", "MARIBANK", "OTHER"].includes(vision?.provider) ? vision.provider : null,
     reference_number: ref || null,
-    amount: Number.isFinite(Number(vision?.amount)) ? Number(vision.amount) : null,
+    instapay_reference: cleanRef(vision?.instapay_reference) || null,
+    // abs(): some apps show sent amounts as negative ("- ₱290.00")
+    amount: vision?.amount != null && Number.isFinite(Number(vision.amount)) ? Math.abs(Number(vision.amount)) : null,
+    recipient_name: vision?.recipient_name ? String(vision.recipient_name).slice(0, 100) : null,
     sender_name: vision?.sender_name ? String(vision.sender_name).slice(0, 100) : null,
     date_time: vision?.date_time ? String(vision.date_time).slice(0, 60) : null,
     warnings

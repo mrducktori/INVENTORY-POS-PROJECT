@@ -143,11 +143,14 @@ const MenuDemandTab = ({
             {updated ? ` · updated ${updated}` : ''}
           </div>
           {forecast.method && (
-            <div className="mt-1 text-xs sm:text-sm">
-              <span className="font-semibold text-zinc-700">How this works: </span>
-              {forecast.method}{' '}
-              <button type="button" onClick={onOpenGuide} className="underline text-zinc-700 hover:text-zinc-900 cursor-pointer bg-transparent border-none p-0 text-xs sm:text-sm">
-                More details
+            <div className="mt-1 text-xs sm:text-sm flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span>{forecast.method}</span>
+              <button
+                type="button"
+                onClick={onOpenGuide}
+                className="underline font-semibold text-zinc-700 hover:text-zinc-900 cursor-pointer bg-transparent border-none p-0 text-xs sm:text-sm"
+              >
+                Open forecast guide
               </button>
             </div>
           )}

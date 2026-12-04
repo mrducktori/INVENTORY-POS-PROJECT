@@ -412,7 +412,7 @@ export const getForecastOverview = async ({ horizon = 14 } = {}) => {
     asOf,
     horizonDays: h,
     generatedAt: new Date().toISOString(),
-    method: "Weekday average of the last 8 weeks (zero-sale days included) x recent trend x last year's seasonal change. Accuracy = the same method re-run 4 weeks ago vs actual weekly sales.",
+    method: "Learns each item's weekday rhythm from the last 8 weeks, adjusts for recent momentum and multi-year seasonal trends, and checks accuracy against the last 4 weeks of actual sales.",
     products
   };
   forecastCache = { key, at: Date.now(), value };

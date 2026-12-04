@@ -18,3 +18,12 @@ test('no brand only collides with other no-brand items', () => {
   const plain = [{ id: 2, name: 'Sugar', category: 'DRY', brand: null }];
   assert.equal(checkCompositeDuplicate('Sugar', 'DRY', plain)?.isHardDuplicate, true);
 });
+
+test('products reject exact same name and category unless category differs', () => {
+  const prods = [{ id: 'p1', name: 'BLUEBERRY BREW', category: 'COFFEE', is_archived: false }];
+  const sameCat = checkCompositeDuplicate('  blueberry   brew ', 'coffee', prods);
+  assert.equal(sameCat?.isHardDuplicate, true);
+  const diffCat = checkCompositeDuplicate('BLUEBERRY BREW', 'BREWED', prods);
+  assert.equal(diffCat?.isHardDuplicate, false);
+  assert.equal(diffCat?.isDuplicateWarning, true);
+});

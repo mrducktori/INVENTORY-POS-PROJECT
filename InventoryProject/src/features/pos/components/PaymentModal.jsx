@@ -60,6 +60,7 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
   useFeatureStore(); // re-render when the owner changes switches
   const promosOn = canUseFeature('POS.Promos');
   const customOn = canUseFeature('POS.CustomDiscount');
+  const ocrEnabled = canUseFeature('POS.GCashOCR');
   const discountOptions = useMemo(() => {
     const presets = effectiveSettings?.discount_presets || {};
     const itemizedList = Array.isArray(effectiveSettings?.discount_types) && effectiveSettings.discount_types.length > 0
@@ -141,6 +142,8 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
   const [paymentProofNotice, setPaymentProofNotice] = useState('');
   const [ocrScanning, setOcrScanning] = useState(false);
   const [ocrFeedback, setOcrFeedback] = useState(null);
+  // Reference # is filled by the receipt scan; typing is a deliberate fallback.
+  const [manualRef, setManualRef] = useState(false);
   const [legOcrScanningIdx, setLegOcrScanningIdx] = useState(null);
   const [legOcrFeedback, setLegOcrFeedback] = useState({});
   const [legProofUploadingIdx, setLegProofUploadingIdx] = useState(null);
@@ -293,6 +296,7 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
       setPaymentProofPreview('');
       setPaymentProofNotice('');
       setOcrFeedback(null);
+      setManualRef(false);
     }
     setMethod(nextMethod);
     setError('');
@@ -319,7 +323,7 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
       prev.map((leg, i) => {
         if (i !== index) return leg;
         if (field === 'method' && val !== leg.method) {
-          return { ...leg, method: val, reference_number: '', proof_path: '', proof_preview: '' };
+          return { ...leg, method: val, reference_number: '', proof_path: '', proof_preview: '', ocr_amount: null, manual_ref: false };
         }
         return { ...leg, [field]: val };
       })
@@ -435,21 +439,37 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
       const ocrData = ocrResult.status === 'fulfilled' ? ocrResult.value : null;
 
       if (ocrData?.reference_number) {
+        // Compare the scanned amount with what this payment (or split leg) must cover.
+        const legAmountRaw = legIndex === null ? '' : splitLegs[legIndex]?.amount;
+        const expected = legIndex === null ? finalTotal : parseFloat(legAmountRaw);
+        const scanned = Number(ocrData.amount);
+        const hasScannedAmount = ocrData.amount != null && Number.isFinite(scanned);
+        if (legIndex !== null && hasScannedAmount && !String(legAmountRaw || '').trim()) {
+          handleSplitLegChange(legIndex, 'amount', scanned.toFixed(2));
+        }
+        const canCompare = hasScannedAmount && Number.isFinite(expected) && expected > 0;
+        const amountOk = !canCompare || Math.abs(scanned - expected) < 0.01;
+        const amountNote = !hasScannedAmount
+          ? ' • Amount unreadable, check manually'
+          : !canCompare
+            ? ` • ₱${scanned.toFixed(2)}`
+            : amountOk
+              ? ` • ₱${scanned.toFixed(2)} matches`
+              : ` • AMOUNT MISMATCH: receipt ₱${scanned.toFixed(2)} vs due ₱${expected.toFixed(2)}`;
+        const feedback = {
+          scannedAmount: hasScannedAmount ? scanned : null,
+          ok: hasScannedAmount && amountOk,
+          text: `Detected Ref #${ocrData.reference_number}${ocrData.provider ? ` (${ocrData.provider})` : ''}${ocrData.instapay_reference ? ` • InstaPay Ref ${ocrData.instapay_reference}` : ''}${amountNote}${proofAttached ? ' • Proof attached' : ''}`
+        };
         if (legIndex === null) {
-          setReference(ocrData.reference_number);
-          setOcrFeedback({
-            ok: true,
-            text: `Detected Ref #${ocrData.reference_number}${ocrData.amount ? ` (₱${ocrData.amount})` : ''}${proofAttached ? ' • Proof attached' : ''}`
-          });
+          // Same cleanup the input does, so a numeric-only method doesn't get stray chars.
+          setReference(activeWalletConfig?.ref_numeric ? ocrData.reference_number.replace(/\D/g, '') : ocrData.reference_number);
+          setOcrFeedback(feedback);
         } else {
           handleSplitLegChange(legIndex, 'reference_number', ocrData.reference_number);
-          setLegOcrFeedback((prev) => ({
-            ...prev,
-            [legIndex]: {
-              ok: true,
-              text: `Detected Ref #${ocrData.reference_number}${proofAttached ? ' • Proof attached' : ''}`
-            }
-          }));
+          // Kept on the leg (not index-keyed feedback) so removing a leg can't shift it onto another.
+          handleSplitLegChange(legIndex, 'ocr_amount', feedback.scannedAmount);
+          setLegOcrFeedback((prev) => ({ ...prev, [legIndex]: feedback }));
         }
       } else {
         const baseMsg = ocrResult.status === 'rejected'
@@ -554,6 +574,10 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
           setError(`Split leg #${i + 1}: ${legErr}`);
           return;
         }
+        if (leg.method !== 'CASH' && leg.ocr_amount != null && Math.abs(leg.ocr_amount - legAmt) >= 0.01) {
+          setError(`Split leg #${i + 1}: scanned receipt shows ₱${leg.ocr_amount.toFixed(2)} but this leg is ₱${legAmt.toFixed(2)}. Rescan the correct receipt or fix the amount.`);
+          return;
+        }
         normalizedLegs.push({
           method: leg.method,
           amount: round2(legAmt),
@@ -585,6 +609,11 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
       });
       if (proofErr) {
         setError(proofErr);
+        return;
+      }
+      const scannedAmt = ocrFeedback?.scannedAmount;
+      if (scannedAmt != null && Math.abs(scannedAmt - finalTotal) >= 0.01) {
+        setError(`Payment mismatch: scanned receipt shows ₱${scannedAmt.toFixed(2)} but the amount due is ₱${finalTotal.toFixed(2)}. Rescan the correct receipt or collect the right amount.`);
         return;
       }
       payloadReference = cleanRef;
@@ -1039,6 +1068,7 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
                     ? activeWalletConfig.ref_min
                     : `${activeWalletConfig.ref_min}-${activeWalletConfig.ref_max}`;
                   const refErrMsg = reference.trim() ? validateReference(activeWalletConfig, reference) : '';
+                  const refLocked = ocrEnabled && !manualRef;
 
                   return (
                     <>
@@ -1053,7 +1083,7 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
                           <label className="text-xs font-semibold text-gray-700">
                             {activeWalletConfig.label} Reference Number{refSuffix}
                           </label>
-                          {method === 'GCASH' && canUseFeature('POS.GCashOCR') && (
+                          {ocrEnabled && (
                             <label className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-zinc-900 hover:bg-black text-white rounded-lg text-[11px] font-bold cursor-pointer">
                               <span>{ocrScanning ? 'Scanning Receipt...' : 'Scan Receipt (OCR)'}</span>
                               <input
@@ -1083,7 +1113,9 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
                           maxLength={activeWalletConfig.ref_numeric ? Math.max(activeWalletConfig.ref_max + 20, 60) : activeWalletConfig.ref_max}
                           autoFocus
                           placeholder={
-                            refRequired || proofMode === 'EITHER'
+                            refLocked
+                              ? 'Scan the receipt to fill this in'
+                              : refRequired || proofMode === 'EITHER'
                               ? `Enter ${lenHint}${activeWalletConfig.ref_numeric ? ' digit' : ' character'} Reference #`
                               : 'Reference # (optional)'
                           }
@@ -1091,8 +1123,18 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
                           onChange={(e) => setReference(activeWalletConfig.ref_numeric ? e.target.value.replace(/\D/g, '') : e.target.value)}
                           required={Boolean(refRequired)}
                           disabled={submitting}
-                          className="w-full px-4 py-2.5 text-sm font-medium border border-gray-300 rounded-xl focus:outline-none focus:border-gray-900 transition-all disabled:bg-gray-100"
+                          readOnly={refLocked}
+                          className={`w-full px-4 py-2.5 text-sm font-medium border border-gray-300 rounded-xl focus:outline-none focus:border-gray-900 transition-all disabled:bg-gray-100 ${refLocked ? 'bg-zinc-100 text-zinc-600 cursor-default' : ''}`}
                         />
+                        {refLocked && (
+                          <button
+                            type="button"
+                            onClick={() => setManualRef(true)}
+                            className="self-start text-[11px] font-medium text-zinc-400 hover:text-zinc-700 underline bg-transparent border-none p-0 cursor-pointer"
+                          >
+                            Can't scan? Type it manually
+                          </button>
+                        )}
                         {refErrMsg && (
                           <div className="text-[11px] font-semibold text-rose-600">{refErrMsg}</div>
                         )}
@@ -1223,23 +1265,39 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
                           const cfg = methodCfg(leg.method);
                           const legMode = cfg?.proof_mode || 'REFERENCE';
                           const legRefReq = legMode === 'BOTH' || (legMode === 'REFERENCE' && cfg?.requires_reference);
+                          const legLocked = ocrEnabled && !leg.manual_ref;
                           return (
-                            <input
-                              type="text"
-                              inputMode={cfg?.ref_numeric ? 'numeric' : undefined}
-                              maxLength={cfg?.ref_numeric ? Math.max((cfg?.ref_max || 13) + 20, 60) : (cfg?.ref_max || 60)}
-                              placeholder={
-                                legRefReq
-                                  ? `Ref # (${cfg.ref_min === cfg.ref_max ? cfg.ref_min : `${cfg.ref_min}-${cfg.ref_max}`}${cfg.ref_numeric ? ' digits' : ' chars'}) *`
-                                  : legMode === 'EITHER'
-                                    ? 'Ref # (or upload photo)'
-                                    : 'Ref # (optional)'
-                              }
-                              value={leg.reference_number}
-                              onChange={(e) => handleSplitLegChange(idx, 'reference_number', cfg?.ref_numeric ? e.target.value.replace(/\D/g, '') : e.target.value)}
-                              className="min-w-0 flex-1 px-2.5 py-1.5 bg-white border border-zinc-300 rounded-lg text-xs font-medium"
-                              required={Boolean(legRefReq)}
-                            />
+                            <div className="min-w-0 flex-1 flex items-center gap-1.5">
+                              <input
+                                type="text"
+                                inputMode={cfg?.ref_numeric ? 'numeric' : undefined}
+                                maxLength={cfg?.ref_numeric ? Math.max((cfg?.ref_max || 13) + 20, 60) : (cfg?.ref_max || 60)}
+                                readOnly={legLocked}
+                                placeholder={
+                                  legLocked
+                                    ? 'Scan receipt to fill Ref #'
+                                    : legRefReq
+                                      ? `Ref # (${cfg.ref_min === cfg.ref_max ? cfg.ref_min : `${cfg.ref_min}-${cfg.ref_max}`}${cfg.ref_numeric ? ' digits' : ' chars'}) *`
+                                      : legMode === 'EITHER'
+                                        ? 'Ref # (or upload photo)'
+                                        : 'Ref # (optional)'
+                                }
+                                value={leg.reference_number}
+                                onChange={(e) => handleSplitLegChange(idx, 'reference_number', cfg?.ref_numeric ? e.target.value.replace(/\D/g, '') : e.target.value)}
+                                className={`min-w-0 flex-1 px-2.5 py-1.5 border border-zinc-300 rounded-lg text-xs font-medium ${legLocked ? 'bg-zinc-100 text-zinc-600 cursor-default' : 'bg-white'}`}
+                                required={Boolean(legRefReq)}
+                              />
+                              {legLocked && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleSplitLegChange(idx, 'manual_ref', true)}
+                                  title="Can't scan? Type the reference number yourself"
+                                  className="shrink-0 text-[10px] font-medium text-zinc-400 hover:text-zinc-700 underline bg-transparent border-none p-0 cursor-pointer"
+                                >
+                                  type
+                                </button>
+                              )}
+                            </div>
                           );
                         })()}
                         {splitLegs.length > 2 && (
@@ -1259,7 +1317,7 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
                         return (
                           <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
                             <div className="flex items-center gap-2 flex-wrap">
-                              {leg.method === 'GCASH' && canUseFeature('POS.GCashOCR') && (
+                              {ocrEnabled && (
                                 <label className="inline-flex items-center px-2.5 py-1 bg-zinc-900 hover:bg-black text-white rounded-md font-bold cursor-pointer">
                                   <span>{legOcrScanningIdx === idx ? 'Scanning...' : 'Scan OCR'}</span>
                                   <input

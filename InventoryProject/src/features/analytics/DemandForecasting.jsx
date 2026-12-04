@@ -169,7 +169,6 @@ const DemandForecasting = ({ onOrderToPO = null }) => {
           onOpenBatchPO={handleOpenBatchPO}
           onOrderAllCritical={handleOrderAllCritical}
           onOpenSingleItemPO={handleOpenSingleItemPO}
-          onOpenGuide={() => setInfoModalOpen(true)}
           onRefresh={fetchIngredientForecast}
         />
       )}
@@ -204,7 +203,6 @@ const DemandForecasting = ({ onOrderToPO = null }) => {
           onOrderAllCritical={handleOrderAllCriticalProducts}
           onOpenSingleItemPO={handleOpenSingleProductStockPO}
           onOpenForecastDetail={handleOpenProductDetailById}
-          onOpenGuide={() => setInfoModalOpen(true)}
           onRefresh={fetchProductStockPlan}
         />
       )}
@@ -235,6 +233,7 @@ const DemandForecasting = ({ onOrderToPO = null }) => {
           onRefreshForecast={handleRefreshForecast}
           longRange={longRange}
           onToggleLongRange={handleToggleLongRange}
+          onOrderProductPO={handleOrderProductPO}
         />
       )}
 
@@ -252,7 +251,6 @@ const DemandForecasting = ({ onOrderToPO = null }) => {
       <ForecastGuideModal
         isOpen={infoModalOpen}
         onClose={() => setInfoModalOpen(false)}
-        method={forecast?.method}
       />
     </div>
   );
