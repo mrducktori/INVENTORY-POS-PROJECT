@@ -74,12 +74,12 @@ const SupplierReviewPOModal = ({ isOpen, onClose, order, onSubmit }) => {
 
       if (state.status === 'PROPOSED_DATE') {
         if (!state.proposed_date) {
-          setError(`Please specify a proposed delivery date for "${item.ingredients?.name || 'Item'}".`);
+          setError(`Please specify a proposed delivery date for "${item.products?.name || item.ingredients?.name || 'Item'}".`);
           return;
         }
       } else if (state.status === 'UNAVAILABLE') {
         if (!state.reason?.trim()) {
-          setError(`Please provide a reason why "${item.ingredients?.name || 'Item'}" is unavailable.`);
+          setError(`Please provide a reason why "${item.products?.name || item.ingredients?.name || 'Item'}" is unavailable.`);
           return;
         }
       }
@@ -196,8 +196,13 @@ const SupplierReviewPOModal = ({ isOpen, onClose, order, onSubmit }) => {
                     <div>
                       <div className="flex items-center gap-2">
                         <span className="text-xs font-black text-zinc-400">#{index + 1}</span>
+                        {item.product_id && (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-zinc-200 text-zinc-800">
+                            Product
+                          </span>
+                        )}
                         <h4 className="text-sm font-extrabold text-zinc-900 m-0">
-                          {item.ingredients?.name || 'Ingredient Item'}
+                          {item.products?.name || item.ingredients?.name || 'Catalog Item'}
                         </h4>
                       </div>
                       <span className="text-xs text-zinc-500 font-medium">

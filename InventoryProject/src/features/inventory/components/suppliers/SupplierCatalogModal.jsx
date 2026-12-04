@@ -15,7 +15,7 @@ const SupplierCatalogModal = ({ supplier, onClose, onAcknowledgePriceUpdates }) 
 
   const catalogItems = useMemo(() => {
     const recentItemsMap = recentUpdates?.items || {};
-    return (supplier?.supplier_ingredients || []).map((si) => {
+    const ingRows = (supplier?.supplier_ingredients || []).map((si) => {
       const ingName = si.ingredients?.name || 'Unknown Ingredient';
       const baseUnit = si.ingredients?.unit || 'Unit';
       const purchaseUnit = si.default_purchase_unit || 'Unit';
@@ -26,6 +26,8 @@ const SupplierCatalogModal = ({ supplier, onClose, onAcknowledgePriceUpdates }) 
 
       return {
         id: si.ingredient_id,
+        key: `ing:${si.ingredient_id}`,
+        itemType: 'ingredient',
         name: ingName,
         baseUnit,
         purchaseUnit,
@@ -35,6 +37,29 @@ const SupplierCatalogModal = ({ supplier, onClose, onAcknowledgePriceUpdates }) 
         priceChange
       };
     });
+    const prodRows = (supplier?.supplier_products || []).map((sp) => {
+      const prodName = sp.products?.name || 'Unknown Product';
+      const baseUnit = 'pcs';
+      const purchaseUnit = sp.default_purchase_unit || 'Piece';
+      const conversionFactor = parseFloat(sp.default_conversion_factor) || 1;
+      const price = parseFloat(sp.default_price) || 0;
+      const costPerBaseUnit = conversionFactor > 0 ? price / conversionFactor : price;
+      const priceChange = recentItemsMap[sp.product_id] || null;
+
+      return {
+        id: sp.product_id,
+        key: `prod:${sp.product_id}`,
+        itemType: 'product',
+        name: prodName,
+        baseUnit,
+        purchaseUnit,
+        conversionFactor,
+        price,
+        costPerBaseUnit,
+        priceChange
+      };
+    });
+    return [...ingRows, ...prodRows];
   }, [supplier, recentUpdates]);
 
   const updatedCount = useMemo(() => {
@@ -216,9 +241,12 @@ const SupplierCatalogModal = ({ supplier, onClose, onAcknowledgePriceUpdates }) 
                   Removed from Supplier Catalog ({recentUpdates.removed_items.length})
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  {recentUpdates.removed_items.map((rem) => (
+                  {recentUpdates.removed_items.map((rem) => {
+                    const remId = rem.product_id || rem.ingredient_id;
+                    const remType = rem.product_id ? 'product' : 'ingredient';
+                    return (
                     <span
-                      key={rem.ingredient_id}
+                      key={remId}
                       className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-white border border-rose-200 font-semibold text-rose-900"
                     >
                       <span>{rem.ingredient_name}</span>
@@ -228,14 +256,15 @@ const SupplierCatalogModal = ({ supplier, onClose, onAcknowledgePriceUpdates }) 
                       {onAcknowledgePriceUpdates && (
                         <button
                           type="button"
-                          onClick={() => onAcknowledgePriceUpdates(rem.ingredient_id)}
+                          onClick={() => onAcknowledgePriceUpdates(remId, remType)}
                           className="text-[10px] font-bold underline text-rose-700 hover:text-rose-950 bg-transparent border-none p-0 cursor-pointer"
                         >
                           Mark read
                         </button>
                       )}
                     </span>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -335,7 +364,7 @@ const SupplierCatalogModal = ({ supplier, onClose, onAcknowledgePriceUpdates }) 
             <table className="w-full text-left border-collapse whitespace-nowrap">
               <thead className="sticky top-0 bg-zinc-50 border-b border-zinc-200 z-10">
                 <tr className="text-[11px] font-bold text-zinc-500 uppercase tracking-wider">
-                  <th className="px-5 py-3">Raw Material</th>
+                  <th className="px-5 py-3">Catalog Item</th>
                   <th className="px-5 py-3">Packaging Unit</th>
                   <th className="px-5 py-3 text-right">Yield / Conversion</th>
                   <th className="px-5 py-3 text-right">Agreed Price</th>
@@ -347,7 +376,7 @@ const SupplierCatalogModal = ({ supplier, onClose, onAcknowledgePriceUpdates }) 
                   const change = item.priceChange;
                   return (
                     <tr
-                      key={item.id}
+                      key={item.key || item.id}
                       className={`transition-colors ${
                         change?.change_type === 'ADDED'
                           ? 'bg-emerald-50/70 hover:bg-emerald-100/60 border-l-4 border-l-emerald-500'
@@ -358,6 +387,11 @@ const SupplierCatalogModal = ({ supplier, onClose, onAcknowledgePriceUpdates }) 
                     >
                       <td className="px-5 py-3.5">
                         <div className="flex items-center gap-2 flex-wrap">
+                          {item.itemType === 'product' && (
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-zinc-200 text-zinc-800">
+                              Product
+                            </span>
+                          )}
                           <span className="font-bold text-zinc-900">{item.name}</span>
                           {change?.change_type === 'ADDED' ? (
                             <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider bg-emerald-100 text-emerald-900 border border-emerald-300 shadow-2xs">
@@ -409,7 +443,7 @@ const SupplierCatalogModal = ({ supplier, onClose, onAcknowledgePriceUpdates }) 
                                 type="button"
                                 onClick={() => {
                                   if (updatedCount <= 1) setFilterMode('ALL');
-                                  onAcknowledgePriceUpdates(item.id);
+                                  onAcknowledgePriceUpdates(item.id, item.itemType);
                                 }}
                                 className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-white hover:bg-zinc-100 text-zinc-700 hover:text-zinc-950 border border-zinc-300 transition-colors cursor-pointer font-bold"
                                 title={`Mark ${item.name} update as read`}

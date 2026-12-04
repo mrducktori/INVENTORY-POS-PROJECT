@@ -40,7 +40,7 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(10);
   
-  // Track edited values: { [ingredient_id]: { price, purchase_unit } }
+  // Track edited values: { [entryKey]: { price, purchase_unit } }
   const [edits, setEdits] = useState({});
   const [showAddForm, setShowAddForm] = useState(false);
   const [addMode, setAddMode] = useState('EXISTING'); // 'EXISTING' | 'NEW'
@@ -48,7 +48,7 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
   const [confirmRemoveId, setConfirmRemoveId] = useState(null);
   const [removingId, setRemovingId] = useState(null);
   const [newItemForm, setNewItemForm] = useState({
-    ingredient_id: '',
+    item_key: '',
     default_purchase_unit: '',
     default_price: '',
     new_name: '',
@@ -102,12 +102,47 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
   );
 
   const items = useMemo(() => {
-    return catalog?.supplier_ingredients || [];
+    const ingItems = (catalog?.supplier_ingredients || []).map((row) => ({
+      ...row,
+      itemType: 'ingredient',
+      rawId: row.ingredient_id || row.ingredients?.id,
+      entryKey: `ing:${row.ingredient_id || row.ingredients?.id}`,
+      meta: row.ingredients || {}
+    }));
+    const prodItems = (catalog?.supplier_products || []).map((row) => ({
+      ...row,
+      itemType: 'product',
+      rawId: row.product_id || row.products?.id,
+      entryKey: `prod:${row.product_id || row.products?.id}`,
+      meta: {
+        id: row.products?.id,
+        name: row.products?.name || 'Product',
+        unit: 'pcs',
+        category: row.products?.category ? `PRODUCT • ${row.products.category}` : 'STOCKED PRODUCTS'
+      }
+    }));
+    return [...ingItems, ...prodItems];
   }, [catalog]);
 
-  // Show the brand in the picker so same-named items of different brands can be told apart.
-  const availableIngredients = useMemo(() => {
-    return (catalog?.available_ingredients || []).map((i) => (i.brand ? { ...i, name: `${i.name} (${i.brand})` } : i));
+  // Show both store raw materials and stock-tracked products available to add.
+  const availableStoreItems = useMemo(() => {
+    const ings = (catalog?.available_ingredients || []).map((i) => ({
+      ...i,
+      id: `ing:${i.id}`,
+      rawId: i.id,
+      itemType: 'ingredient',
+      name: i.brand ? `${i.name} (${i.brand})` : i.name
+    }));
+    const prods = (catalog?.available_products || []).map((p) => ({
+      ...p,
+      id: `prod:${p.id}`,
+      rawId: p.id,
+      itemType: 'product',
+      unit: 'pcs',
+      purchase_unit: String(p.category || '').toUpperCase() === 'BREWED' ? 'Bottle' : 'Piece',
+      name: `${p.name} [Product]`
+    }));
+    return [...ings, ...prods].sort((a, b) => a.name.localeCompare(b.name));
   }, [catalog]);
 
   // Close matches from the store catalog while typing a new product (never the full list).
@@ -128,12 +163,12 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
   const suggestionList = addMode === 'NEW' && newItemForm.new_name.trim().length >= 2 ? suggestions : [];
   const pickSuggestion = (s) => {
     setAddMode('EXISTING');
-    handleSelectExistingToAdd(s.id);
+    handleSelectExistingToAdd(`ing:${s.id}`);
   };
 
   const resetAddForm = () => {
     setNewItemForm({
-      ingredient_id: '',
+      item_key: '',
       default_purchase_unit: '',
       default_price: '',
       new_name: '',
@@ -144,11 +179,11 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
     });
   };
 
-  const handleSelectExistingToAdd = (ingredientId) => {
-    const matched = availableIngredients.find((i) => String(i.id) === String(ingredientId));
+  const handleSelectExistingToAdd = (itemKey) => {
+    const matched = availableStoreItems.find((i) => String(i.id) === String(itemKey));
     setNewItemForm((prev) => ({
       ...prev,
-      ingredient_id: ingredientId,
+      item_key: itemKey,
       default_purchase_unit: matched?.purchase_unit || matched?.unit || prev.default_purchase_unit || 'Pack'
     }));
   };
@@ -180,12 +215,14 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
 
     let payload;
     if (addMode === 'EXISTING') {
-      if (!newItemForm.ingredient_id) {
-        setError('Please select a raw material to add to your catalog.');
+      if (!newItemForm.item_key) {
+        setError('Please select a store item to add to your catalog.');
         return;
       }
+      const isProduct = String(newItemForm.item_key).startsWith('prod:');
+      const rawId = String(newItemForm.item_key).replace(/^(ing|prod):/, '');
       payload = {
-        ingredient_id: newItemForm.ingredient_id,
+        ...(isProduct ? { product_id: rawId } : { ingredient_id: rawId }),
         default_purchase_unit: cleanUnit,
         default_price: priceCheck.numericValue
       };
@@ -237,17 +274,17 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
     }
   };
 
-  const handleRemoveCatalogItem = async (ingredientId, itemName) => {
+  const handleRemoveCatalogItem = async (entryKey, rawId, itemType, itemName) => {
     setError('');
     setSuccessMsg('');
     try {
-      setRemovingId(ingredientId);
-      await removeSupplierCatalogItem(ingredientId);
+      setRemovingId(entryKey);
+      await removeSupplierCatalogItem(rawId, itemType);
       setConfirmRemoveId(null);
       setEdits((prev) => {
-        if (!prev[ingredientId]) return prev;
+        if (!prev[entryKey]) return prev;
         const next = { ...prev };
-        delete next[ingredientId];
+        delete next[entryKey];
         return next;
       });
       setSuccessMsg(`Removed "${itemName}" from your catalog. The shop has been notified.`);
@@ -273,7 +310,7 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
   const categoryCounts = useMemo(() => {
     const counts = { ALL: items.length };
     items.forEach(row => {
-      const cat = (row.ingredients?.category || 'GENERAL').toUpperCase();
+      const cat = (row.meta?.category || 'GENERAL').toUpperCase();
       counts[cat] = (counts[cat] || 0) + 1;
     });
     return counts;
@@ -282,7 +319,7 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
   const availableCategories = useMemo(() => {
     const set = new Set();
     items.forEach(row => {
-      set.add((row.ingredients?.category || 'GENERAL').toUpperCase());
+      set.add((row.meta?.category || 'GENERAL').toUpperCase());
     });
     const list = RAW_MATERIAL_CATEGORIES.filter(c => set.has(c));
     set.forEach(c => {
@@ -294,8 +331,7 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
   const statusCounts = useMemo(() => {
     let edited = 0;
     items.forEach(row => {
-      const ingredientId = row.ingredient_id || row.ingredients?.id;
-      const editData = edits[ingredientId];
+      const editData = edits[row.entryKey];
       if (editData && (editData.price !== undefined || editData.purchase_unit !== undefined)) {
         edited++;
       }
@@ -344,9 +380,9 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
     if (dirtyCount === 0) return;
 
     const payload = [];
-    for (const [ingredientId, change] of Object.entries(edits)) {
-      const original = items.find(i => String(i.ingredient_id || i.ingredients?.id) === String(ingredientId));
-      const itemName = original?.ingredients?.name || 'item';
+    for (const [entryKey, change] of Object.entries(edits)) {
+      const original = items.find(i => i.entryKey === entryKey);
+      const itemName = original?.meta?.name || 'item';
 
       const finalUnit = String(
         change.purchase_unit !== undefined ? change.purchase_unit : (original?.default_purchase_unit || '')
@@ -368,7 +404,7 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
       }
 
       payload.push({
-        ingredient_id: ingredientId,
+        ...(original?.itemType === 'product' ? { product_id: original.rawId } : { ingredient_id: original?.rawId || entryKey.replace(/^ing:/, '') }),
         default_price: priceCheck.numericValue,
         default_purchase_unit: finalUnit
       });
@@ -395,18 +431,17 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
     const term = searchTerm.trim().toLowerCase();
 
     const result = items.filter(row => {
-      const ing = row.ingredients || {};
-      const name = (ing.name || '').toLowerCase();
-      const cat = (ing.category || 'GENERAL').toUpperCase();
-      const ingredientId = row.ingredient_id || ing.id;
-      const editData = edits[ingredientId];
+      const meta = row.meta || {};
+      const name = (meta.name || '').toLowerCase();
+      const cat = (meta.category || 'GENERAL').toUpperCase();
+      const editData = edits[row.entryKey];
       const isModified = editData && (
-        editData.price !== undefined || 
+        editData.price !== undefined ||
         editData.purchase_unit !== undefined
       );
 
-      const matchesSearch = !term || 
-        name.includes(term) || 
+      const matchesSearch = !term ||
+        name.includes(term) ||
         cat.toLowerCase().includes(term) ||
         String(row.default_purchase_unit || '').toLowerCase().includes(term);
 
@@ -423,12 +458,10 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
     });
 
     return [...result].sort((a, b) => {
-      const aIng = a.ingredients || {};
-      const bIng = b.ingredients || {};
-      const aId = a.ingredient_id || aIng.id;
-      const bId = b.ingredient_id || bIng.id;
-      const aEdit = edits[aId];
-      const bEdit = edits[bId];
+      const aMeta = a.meta || {};
+      const bMeta = b.meta || {};
+      const aEdit = edits[a.entryKey];
+      const bEdit = edits[b.entryKey];
       const aModified = Boolean(aEdit && (aEdit.price !== undefined || aEdit.purchase_unit !== undefined));
       const bModified = Boolean(bEdit && (bEdit.price !== undefined || bEdit.purchase_unit !== undefined));
 
@@ -442,10 +475,10 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
       } else if (sortOption === 'PRICE_DESC') {
         if (aPrice !== bPrice) return bPrice - aPrice;
       } else if (sortOption === 'NAME_DESC') {
-        return (bIng.name || '').localeCompare(aIng.name || '');
+        return (bMeta.name || '').localeCompare(aMeta.name || '');
       }
 
-      return (aIng.name || '').localeCompare(bIng.name || '');
+      return (aMeta.name || '').localeCompare(bMeta.name || '');
     });
   }, [items, searchTerm, selectedCategory, statusFilter, sortOption, edits]);
 
@@ -768,7 +801,7 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
                   addMode === 'EXISTING' ? 'bg-zinc-900 text-white' : 'bg-transparent text-zinc-600 hover:text-zinc-900'
                 }`}
               >
-                Store Catalog ({availableIngredients.length})
+                Store Catalog ({availableStoreItems.length})
               </button>
               <button
                 type="button"
@@ -785,12 +818,12 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
           {addMode === 'EXISTING' ? (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
               <div className="flex flex-col gap-1">
-                <label className="text-[11px] font-bold text-zinc-600 uppercase">Raw Material *</label>
+                <label className="text-[11px] font-bold text-zinc-600 uppercase">Store Material or Product *</label>
                 <SearchableIngredientSelect
-                  ingredients={availableIngredients}
-                  value={newItemForm.ingredient_id}
+                  ingredients={availableStoreItems}
+                  value={newItemForm.item_key}
                   onChange={handleSelectExistingToAdd}
-                  placeholder={availableIngredients.length > 0 ? 'Select item to supply...' : 'All store items already in catalog'}
+                  placeholder={availableStoreItems.length > 0 ? 'Select material or product to supply...' : 'All store items already in catalog'}
                 />
               </div>
               <div className="flex flex-col gap-1">
@@ -974,7 +1007,7 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
                   title="Click to sort by material name"
                 >
                   <div className="flex items-center gap-1.5">
-                    <span>Raw Material</span>
+                    <span>Catalog Item</span>
                     {sortOption === 'NAME_ASC' && (
                       <svg className="w-3.5 h-3.5 text-zinc-900" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 15l7-7 7 7" /></svg>
                     )}
@@ -1043,9 +1076,9 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
                 </tr>
               ) : (
                 paginatedItems.map(row => {
-                  const ing = row.ingredients || {};
-                  const ingredientId = row.ingredient_id || ing.id;
-                  const editData = edits[ingredientId] || {};
+                  const meta = row.meta || {};
+                  const entryKey = row.entryKey;
+                  const editData = edits[entryKey] || {};
                   const isModified = editData.price !== undefined || editData.purchase_unit !== undefined;
 
                   const currentPrice = editData.price !== undefined ? editData.price : (row.default_price || 0);
@@ -1058,17 +1091,25 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
 
                   return (
                     <tr 
-                      key={ingredientId} 
+                      key={entryKey} 
                       className={`hover:bg-gray-50/60 transition-colors ${isModified ? 'bg-amber-50/40' : ''}`}
                     >
                       <td className="py-3.5 px-4">
-                        <div className="font-bold text-gray-900 text-sm">{ing.name || 'Unnamed Material'}{ing.brand ? <span className="ml-1.5 text-[11px] font-semibold text-gray-500">({ing.brand})</span> : null}</div>
-                        <div className="text-[11px] text-gray-400 font-medium">Base stock unit: {ing.unit || 'unit'}</div>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {row.itemType === 'product' && (
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-zinc-200 text-zinc-800">
+                              Product
+                            </span>
+                          )}
+                          <span className="font-bold text-gray-900 text-sm">{meta.name || 'Unnamed Item'}</span>
+                          {meta.brand ? <span className="text-[11px] font-semibold text-gray-500">({meta.brand})</span> : null}
+                        </div>
+                        <div className="text-[11px] text-gray-400 font-medium">Base stock unit: {meta.unit || 'unit'}</div>
                       </td>
 
                       <td className="py-3.5 px-4">
                         <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-zinc-100 text-zinc-700 border border-zinc-200">
-                          {ing.category || 'GENERAL'}
+                          {meta.category || 'GENERAL'}
                         </span>
                       </td>
 
@@ -1077,13 +1118,13 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
                           <input
                             type="text"
                             maxLength={40}
-                            list={`units-${ingredientId}`}
+                            list={`units-${entryKey}`}
                             value={currentUnit}
-                            onChange={(e) => handleUnitChange(ingredientId, e.target.value)}
+                            onChange={(e) => handleUnitChange(entryKey, e.target.value)}
                             placeholder="Unit"
                             className="w-28 px-2.5 py-1.5 text-xs font-semibold bg-white border border-gray-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-zinc-900"
                           />
-                          <datalist id={`units-${ingredientId}`}>
+                          <datalist id={`units-${entryKey}`}>
                             {COMMON_PURCHASE_UNITS.map(u => (
                               <option key={u} value={u} />
                             ))}
@@ -1094,7 +1135,7 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
                       {/* Yield / Conversion Factor (Managed by Cafe Admin/Owner) */}
                       <td className="py-3.5 px-4">
                         <div className="text-xs font-semibold text-gray-700 font-mono">
-                          {Number(currentConversion).toLocaleString()} {ing.unit || 'units'}
+                          {Number(currentConversion).toLocaleString()} {meta.unit || 'units'}
                         </div>
                         <div className="text-[10px] text-gray-400">Managed by café</div>
                       </td>
@@ -1108,7 +1149,7 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
                             min="0"
                             max="1000000"
                             value={currentPrice}
-                            onChange={(e) => handlePriceChange(ingredientId, e.target.value)}
+                            onChange={(e) => handlePriceChange(entryKey, e.target.value)}
                             className={`w-full pl-6 pr-2.5 py-1.5 text-xs font-bold rounded-lg border focus:outline-none focus:ring-1 focus:ring-zinc-900 transition-colors ${
                               isModified 
                                 ? 'bg-amber-50 border-amber-400 text-amber-950 font-black' 
@@ -1122,7 +1163,7 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
                         <span className="font-mono font-bold text-gray-800 text-xs">
                           ₱{effectiveBaseCost.toFixed(4)}
                         </span>
-                        <span className="block text-[10px] text-gray-400">/ {ing.unit || 'unit'}</span>
+                        <span className="block text-[10px] text-gray-400">/ {meta.unit || 'unit'}</span>
                       </td>
 
                       <td className="py-3.5 px-4 text-center">
@@ -1138,19 +1179,19 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
                       </td>
 
                       <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                        {confirmRemoveId === ingredientId ? (
+                        {confirmRemoveId === entryKey ? (
                           <div className="inline-flex items-center gap-1.5">
                             <button
                               type="button"
-                              disabled={removingId === ingredientId}
-                              onClick={() => handleRemoveCatalogItem(ingredientId, ing.name || 'this item')}
+                              disabled={removingId === entryKey}
+                              onClick={() => handleRemoveCatalogItem(entryKey, row.rawId, row.itemType, meta.name || 'this item')}
                               className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-rose-600 hover:bg-rose-700 text-white border-none cursor-pointer disabled:opacity-50"
                             >
-                              {removingId === ingredientId ? 'Removing...' : 'Confirm'}
+                              {removingId === entryKey ? 'Removing...' : 'Confirm'}
                             </button>
                             <button
                               type="button"
-                              disabled={removingId === ingredientId}
+                              disabled={removingId === entryKey}
                               onClick={() => setConfirmRemoveId(null)}
                               className="px-2 py-1 rounded-lg text-[11px] font-semibold bg-white border border-gray-300 text-gray-700 hover:bg-gray-50 cursor-pointer"
                             >
@@ -1160,7 +1201,7 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
                         ) : (
                           <button
                             type="button"
-                            onClick={() => setConfirmRemoveId(ingredientId)}
+                            onClick={() => setConfirmRemoveId(entryKey)}
                             className="px-2.5 py-1 rounded-lg text-[11px] font-bold text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200 cursor-pointer"
                           >
                             Remove
@@ -1192,7 +1233,7 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
 
         <div className="px-5 py-3.5 bg-gray-50 border-t border-gray-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs text-gray-500">
           <span>
-            Showing <strong>{filteredItems.length}</strong> of <strong>{items.length}</strong> raw materials in your catalog.
+            Showing <strong>{filteredItems.length}</strong> of <strong>{items.length}</strong> catalog items.
           </span>
           <span className="text-[11px] text-gray-400 font-medium">
             Price updates apply to future purchase orders generated by the store.

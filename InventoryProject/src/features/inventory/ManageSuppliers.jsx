@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { getSuppliers, createSupplier, updateSupplier, archiveSupplier, restoreSupplier, acknowledgeSupplierPriceUpdates } from '../../api/purchasingApi';
 import { getIngredients } from '../../api/inventoryApi';
+import { getAllProducts } from '../../api/productsApi';
 import ConfirmModal from '../../components/shared/ConfirmModal';
 import Pagination from '../../components/shared/Pagination';
 import SupplierFormModal from './components/suppliers/SupplierFormModal';
@@ -43,6 +44,7 @@ const ManageSuppliers = () => {
   }, [activeTab]);
   const [suppliers, setSuppliers] = useState([]);
   const [ingredients, setIngredients] = useState([]);
+  const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
@@ -64,15 +66,17 @@ const ManageSuppliers = () => {
   const fetchData = async () => {
     try {
       setLoading(true);
-      const [suppData, ingData] = await Promise.all([
+      const [suppData, ingData, prodData] = await Promise.all([
         getSuppliers(),
-        getIngredients()
+        getIngredients(),
+        getAllProducts()
       ]);
       setSuppliers(suppData || []);
       setIngredients((ingData || []).filter((i) => !i.is_archived));
+      setProducts((prodData || []).filter((p) => p.track_stock && !p.is_archived));
     } catch (err) {
       console.error(err);
-      setError('Failed to load suppliers and ingredients.');
+      setError('Failed to load suppliers and catalog items.');
     } finally {
       setLoading(false);
     }
@@ -149,15 +153,15 @@ const ManageSuppliers = () => {
     }
   };
 
-  const applyPriceUpdateAck = (supplier, ingredientId = null) => {
+  const applyPriceUpdateAck = (supplier, itemId = null) => {
     if (!supplier?.recent_price_updates) return supplier;
-    if (!ingredientId) {
+    if (!itemId) {
       return { ...supplier, recent_price_updates: null };
     }
     const nextItems = { ...(supplier.recent_price_updates.items || {}) };
-    delete nextItems[ingredientId];
+    delete nextItems[itemId];
     const nextRemoved = (supplier.recent_price_updates.removed_items || []).filter(
-      (r) => String(r.ingredient_id) !== String(ingredientId)
+      (r) => String(r.product_id || r.ingredient_id) !== String(itemId)
     );
     const values = Object.values(nextItems);
     const addedCount = values.filter((x) => x?.change_type === 'ADDED').length;
@@ -180,11 +184,11 @@ const ManageSuppliers = () => {
     };
   };
 
-  const handleAcknowledgePriceUpdates = async (supplierId, ingredientId = null) => {
-    setSuppliers((prev) => prev.map((s) => (s.id === supplierId ? applyPriceUpdateAck(s, ingredientId) : s)));
-    setViewingCatalogSupplier((prev) => (prev?.id === supplierId ? applyPriceUpdateAck(prev, ingredientId) : prev));
+  const handleAcknowledgePriceUpdates = async (supplierId, itemId = null, itemType = null) => {
+    setSuppliers((prev) => prev.map((s) => (s.id === supplierId ? applyPriceUpdateAck(s, itemId) : s)));
+    setViewingCatalogSupplier((prev) => (prev?.id === supplierId ? applyPriceUpdateAck(prev, itemId) : prev));
     try {
-      await acknowledgeSupplierPriceUpdates(supplierId, ingredientId);
+      await acknowledgeSupplierPriceUpdates(supplierId, itemId, itemType);
     } catch (err) {
       console.error(err);
       flashMessage('error', err.message || 'Failed to mark price updates as read.');
@@ -257,7 +261,7 @@ const ManageSuppliers = () => {
                   : 'text-zinc-600 hover:text-zinc-900'
               }`}
             >
-              Price Differences ({ingredients.length})
+              Price Differences ({ingredients.length + products.length})
             </button>
           </div>
 
@@ -333,7 +337,13 @@ const ManageSuppliers = () => {
                   </thead>
                   <tbody className="divide-y divide-zinc-100 text-sm">
                     {paginatedSuppliers.map((supp) => {
-                      const itemsCount = supp.supplier_ingredients?.length || 0;
+                      const ingCount = supp.supplier_ingredients?.length || 0;
+                      const prodCount = supp.supplier_products?.length || 0;
+                      const itemsLabel = prodCount > 0 && ingCount > 0
+                        ? `${ingCount} mat · ${prodCount} prod`
+                        : prodCount > 0
+                          ? `${prodCount} ${prodCount === 1 ? 'product' : 'products'}`
+                          : `${ingCount} materials`;
                       return (
                         <tr key={supp.id} className="hover:bg-zinc-50/60 transition-colors group">
                           <td className="px-6 py-4 sticky left-0 z-10 bg-white group-hover:bg-zinc-50 transition-colors shadow-[1px_0_0_0_#f4f4f5]">
@@ -406,7 +416,7 @@ const ManageSuppliers = () => {
                               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider bg-zinc-100 hover:bg-zinc-200 text-zinc-800 border border-zinc-300 transition-colors cursor-pointer"
                               title="Click to view pricing catalog"
                             >
-                              <span>{itemsCount} materials</span>
+                              <span>{itemsLabel}</span>
                               <svg className="w-3.5 h-3.5 text-zinc-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
@@ -497,6 +507,7 @@ const ManageSuppliers = () => {
         <SupplierPriceComparison
           suppliers={activeSuppliers}
           ingredients={ingredients}
+          products={products}
           onEditSupplier={handleOpenEdit}
         />
       )}
@@ -506,6 +517,7 @@ const ManageSuppliers = () => {
           isOpen={formModalOpen}
           editingSupplier={editingSupplier}
           ingredients={ingredients}
+          products={products}
           onClose={() => setFormModalOpen(false)}
           onSave={handleSaveSupplier}
         />
@@ -516,8 +528,8 @@ const ManageSuppliers = () => {
           supplier={viewingCatalogSupplier}
           onClose={() => setViewingCatalogSupplier(null)}
           onEdit={handleOpenEdit}
-          onAcknowledgePriceUpdates={(ingredientId = null) =>
-            handleAcknowledgePriceUpdates(viewingCatalogSupplier.id, ingredientId)
+          onAcknowledgePriceUpdates={(itemId = null, itemType = null) =>
+            handleAcknowledgePriceUpdates(viewingCatalogSupplier.id, itemId, itemType)
           }
         />
       )}

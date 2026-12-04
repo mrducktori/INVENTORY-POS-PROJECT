@@ -399,6 +399,36 @@ export const useDemandForecasting = ({ onOrderToPO = null } = {}) => {
 
   const handleOpenBatchPO = () => redirectToPurchaseOrders(selectedItems);
 
+  const handleOrderProductPO = (productForecast) => {
+    const plan = productForecast?.stockPlan;
+    const sup = (plan?.available_suppliers || [])[0];
+    if (!plan || !sup) return;
+    const buy = suggestedPurchase({ ...plan, unit: 'pcs' }, sup);
+    if (buy.needsSetup) {
+      showToast('error', `Skipped ${productForecast.name}: set the supplier's pack size first.`);
+      return;
+    }
+    const qty = buy.qty > 0 ? buy.qty : Math.max(1, Number(plan.low_stock_threshold) || 1);
+    const queue = [{
+      supplier_id: sup.supplier_id,
+      supplier_name: sup.supplier_name || 'Supplier',
+      lead_time_days: Number(sup.lead_time_days) || 3,
+      items: [{
+        product_id: productForecast.product_id,
+        name: productForecast.name,
+        quantity: qty,
+        unit_price: Number(sup.default_price) > 0 ? Number(sup.default_price) : 0,
+        purchase_unit: buy.unit || 'Piece',
+        conversion_factor: buy.conversionFactor || 1,
+      }]
+    }];
+    if (typeof onOrderToPO === 'function') {
+      onOrderToPO(queue);
+    } else {
+      showToast('error', 'Purchase Orders redirect is not available.');
+    }
+  };
+
   return {
     activeTab,
     handleTabSwitch,
@@ -436,6 +466,7 @@ export const useDemandForecasting = ({ onOrderToPO = null } = {}) => {
     handleOrderAllCritical,
     handleOpenSingleItemPO,
     handleOpenBatchPO,
+    handleOrderProductPO,
     productForecasts,
     loadingProducts,
     productSearch,

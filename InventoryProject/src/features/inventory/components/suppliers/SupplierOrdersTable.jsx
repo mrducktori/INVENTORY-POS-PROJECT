@@ -158,7 +158,7 @@ const SupplierOrdersTable = ({
                 const daysOverdue = getPODaysOverdue(po);
                 const expiriesReady = poHasAllValidExpiries(po);
                 const itemNames = (po.purchase_order_items || [])
-                  .map(i => i.ingredients?.name)
+                  .map(i => i.products?.name || i.ingredients?.name)
                   .filter(Boolean);
 
                 return (
@@ -207,7 +207,7 @@ const SupplierOrdersTable = ({
                       </td>
                       <td className="px-6 py-4 text-sm font-medium text-gray-600 max-w-[260px]">
                         <div className="font-bold text-gray-800">
-                          {po.purchase_order_items ? `${po.purchase_order_items.length} ingredient${po.purchase_order_items.length === 1 ? '' : 's'}` : '0 items'}
+                          {po.purchase_order_items ? `${po.purchase_order_items.length} item${po.purchase_order_items.length === 1 ? '' : 's'}` : '0 items'}
                         </div>
                         {itemNames.length > 0 && (
                           <div className="text-xs text-gray-500 truncate" title={itemNames.join(', ')}>

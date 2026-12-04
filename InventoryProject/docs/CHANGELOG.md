@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [POS Void/Refund Default Filter Set to All - 2026-12-04]
+- **Default Status Filter (`PosVoidRefundSection.jsx`)**:
+  - Changed the default `statusFilter`, filter reset target, and `hasActiveFilters` baseline in `PosVoidRefundSection.jsx` from `'COMPLETED'` to `'ALL'`, and moved `All` to the top of the status `<select>` options so completed, voided, and refunded transactions are shown immediately on load.
+
+## [Supplier & Purchase Order Support for Stocked Products - 2026-12-04]
+- **Database Schema & Atomic Receipt (`docs/database/phase15_supplier_products.sql`)**:
+  - Added `public.supplier_products`, nullable `ingredient_id` + `product_id` on `public.purchase_order_items` (`chk_po_items_single_target`), and updated `public.inv_receive_po_item()` to atomically increment `products.stock_quantity` alongside `inventory_batches` for ingredients.
+  - Added idempotent seed creating `Hearth & Oven Bakery Supply` for stocked `PASTRIES` (`Butter Croissant`, cookies, cheesecakes) and linking `Bottled Cold Brew 350ml` to `STI COFFEE`.
+- **Backend Purchasing & Forecasting (`purchasingService.js`, `purchasingController.js`, `forecastService.js`)**:
+  - Extended supplier CRUD, PO creation/receiving, proposal backorders, Supplier Portal catalog management, and price-update logs to handle both raw materials and stock-tracked products (failing softly until `phase15_supplier_products.sql` is applied).
+  - Updated `getProductReorderPlan` to factor in linked product supplier lead times and open PO on-order quantities (`on_order_qty`), and logged `PRODUCT_STOCK_RECEIVED` on PO fulfillment.
+- **Admin Suppliers, Purchase Orders, Supplier Portal & Forecasting UI**:
+  - Updated `ManageSuppliers.jsx`, `SupplierFormModal.jsx`, `SupplierCatalogModal.jsx`, `SupplierPriceComparison.jsx`, `PurchaseOrderForm.jsx`, `PurchaseOrders.jsx`, `ReceivePOModal.jsx`, `SupplierCatalogSection.jsx`, `SupplierOrdersTable.jsx`, `SupplierOrderDetailsRow.jsx`, `SupplierReviewPOModal.jsx`, `auditFormatter.js`, `forecastUtils.js`, `useDemandForecasting.js`, and `MenuDemandTab.jsx` to select, price, order, confirm, and receive stock-tracked products through Suppliers and Purchase Orders.
+
 ## [Real-Life Shelf Life & Expiry Calibration - 2026-12-04]
 - **Aligned Category, Raw Material, Opening Batch, and Product Shelf Lives (`docs/database/calibrate_real_life_expiry.mjs`)**:
   - Added missing `ADD-ONS` rule (`is_perishable: true`, `default_shelf_life_days: 30`) in `raw_material_category_shelf_life` so `NATA DE COCO` carries a default shelf life.

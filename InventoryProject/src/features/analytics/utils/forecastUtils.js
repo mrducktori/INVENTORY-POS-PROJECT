@@ -14,6 +14,8 @@ export const formatCurrency = (val) => {
 export const formatQty = (val) =>
   Number(val || 0).toLocaleString('en-US', { maximumFractionDigits: 2 });
 
+const COUNT_UNIT_NAMES = new Set(['pc', 'pcs', 'piece', 'pieces', 'slice', 'slices', 'bottle', 'bottles']);
+
 /**
  * Suggested order in whole purchase units (you buy 8 bottles, not 7,208 g).
  * suggested_order_qty is in the stock unit; conversion_factor = stock units per purchase unit.
@@ -23,13 +25,15 @@ export const suggestedPurchase = (item, sup) => {
   const stockQty = Number(item.suggested_order_qty) || 0;
   const qty = stockQty > 0 ? Math.ceil(stockQty / conversionFactor) : 0;
   const unit = sup?.default_purchase_unit || item.purchase_unit || item.unit;
+  const baseNorm = String(item.unit || '').trim().toLowerCase();
+  const packNorm = String(unit || '').trim().toLowerCase();
+  const sameUnit = packNorm === baseNorm || (COUNT_UNIT_NAMES.has(baseNorm) && COUNT_UNIT_NAMES.has(packNorm));
   return {
     qty,
     conversionFactor,
     unit,
     totalStock: qty * conversionFactor,
-    // Factor 1 with a different unit (e.g. "kg") means no pack size was set: the PO would be
-    // in grams but priced per kg.
-    needsSetup: conversionFactor === 1 && String(unit).trim().toLowerCase() !== String(item.unit).trim().toLowerCase(),
+    // Factor 1 with a different weight/volume unit (e.g. "kg") means no pack size was set.
+    needsSetup: conversionFactor === 1 && !sameUnit,
   };
 };

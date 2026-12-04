@@ -166,16 +166,42 @@ export const updatePurchaseOrderStatus = async (req, res) => {
     // Log each received item so it appears in Transaction Logs and Stock Movement reports.
     const receiptsToLog = Array.isArray(data?._appliedReceipts)
       ? data._appliedReceipts
-      : (items_received || []).filter((item) => item.ingredient_id && Number(item.quantity_received_now) > 0);
+      : (items_received || []).filter((item) => (item.ingredient_id || item.product_id) && Number(item.quantity_received_now) > 0);
 
     if (receiptsToLog.length > 0) {
+      const { supabase } = await import("../config/supabaseClient.js");
+      const { getIngredientById } = await import("../services/inventoryService.js");
       for (const item of receiptsToLog) {
-        const { getIngredientById } = await import("../services/inventoryService.js");
-        const ingredient = await getIngredientById(item.ingredient_id);
-        if (!ingredient) continue;
-
         const conversion = Number(item.conversion_factor || 1);
         const baseUnitsAdded = Number(item.quantity_received_now) * conversion;
+
+        if (item.product_id) {
+          const { data: prod } = await supabase
+            .from("products")
+            .select("id, name, stock_quantity")
+            .eq("id", item.product_id)
+            .maybeSingle();
+          if (!prod) continue;
+
+          await logAudit('PRODUCT_STOCK_RECEIVED', authUserId, {
+            product_id: item.product_id,
+            name: prod.name,
+            unit: 'pcs',
+            quantity_added: baseUnitsAdded,
+            new_stock: item.new_stock ?? prod.stock_quantity,
+            source: 'purchase_order',
+            po_id: id,
+            purchase_unit: item.purchase_unit || 'Unit',
+            purchase_qty: item.quantity_received_now,
+            ...(item.batch_code ? { batch_code: item.batch_code } : {}),
+            ...(item.expiry_date ? { expiry_date: item.expiry_date } : {})
+          });
+          continue;
+        }
+
+        if (!item.ingredient_id) continue;
+        const ingredient = await getIngredientById(item.ingredient_id);
+        if (!ingredient) continue;
 
         await logAudit('RAW_MATERIAL_STOCK_RECEIVED', authUserId, {
           ingredient_id: item.ingredient_id,
@@ -458,13 +484,15 @@ export const addSupplierCatalogItem = async (req, res) => {
 export const removeSupplierCatalogItem = async (req, res) => {
   try {
     const { ingredientId } = req.params;
-    const result = await purchasingService.removeSupplierCatalogItemForUser(req.user, ingredientId);
+    const itemType = req.query?.type ? String(req.query.type).toLowerCase() : undefined;
+    const result = await purchasingService.removeSupplierCatalogItemForUser(req.user, ingredientId, { itemType });
     await logAudit('SUPPLIER_CATALOG_ITEM_REMOVED', req.user.id, {
       supplier_id: result.supplier_id,
       supplier_name: result.supplier_name,
       items_count: 1,
       removed_items: [result.removed_item]
     });
+    if (result.removed_item?.product_id) invalidateAnalyticsCache();
     res.json({ success: true, ...result });
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message });
@@ -561,22 +589,31 @@ export const updateSupplierOwnCatalog = async (req, res) => {
       return res.status(400).json({ error: 'Expected items array.' });
     }
 
-    // Fetch existing supplier_ingredients with ingredient names to detect price changes
-    const { data: existingRows } = await supabase
-      .from('supplier_ingredients')
-      .select('ingredient_id, default_price, default_purchase_unit, default_conversion_factor, ingredients(id, name)')
-      .eq('supplier_id', supplierId);
+    // Fetch existing supplier_ingredients & supplier_products to validate ownership & detect price changes
+    const [{ data: existingRows }, { data: existingProdRows, error: prodRowsErr }] = await Promise.all([
+      supabase
+        .from('supplier_ingredients')
+        .select('ingredient_id, default_price, default_purchase_unit, default_conversion_factor, ingredients(id, name)')
+        .eq('supplier_id', supplierId),
+      supabase
+        .from('supplier_products')
+        .select('product_id, default_price, default_purchase_unit, default_conversion_factor, products(id, name)')
+        .eq('supplier_id', supplierId)
+    ]);
 
-    const existingMap = new Map((existingRows || []).map(r => [String(r.ingredient_id), r]));
+    const existingIngMap = new Map((existingRows || []).map(r => [String(r.ingredient_id), r]));
+    const existingProdMap = new Map((!prodRowsErr ? existingProdRows || [] : []).map(r => [String(r.product_id), r]));
     const validatedItems = [];
 
     for (const item of items) {
-      if (!item || !item.ingredient_id) {
-        return res.status(400).json({ error: 'Each catalog item must include an ingredient_id.' });
+      const isProduct = Boolean(item?.product_id && !item?.ingredient_id);
+      const itemId = item?.product_id || item?.ingredient_id;
+      if (!item || !itemId) {
+        return res.status(400).json({ error: 'Each catalog item must include an ingredient_id or product_id.' });
       }
-      const existing = existingMap.get(String(item.ingredient_id));
+      const existing = isProduct ? existingProdMap.get(String(itemId)) : existingIngMap.get(String(itemId));
       if (!existing) {
-        return res.status(403).json({ error: 'You can only update ingredients assigned to your supplier catalog.' });
+        return res.status(403).json({ error: 'You can only update items assigned to your supplier catalog.' });
       }
 
       const rawPrice = item.default_price ?? item.price ?? existing.default_price ?? 0;
@@ -589,12 +626,13 @@ export const updateSupplierOwnCatalog = async (req, res) => {
       const unitCandidate = String(item.default_purchase_unit || item.purchase_unit || existing.default_purchase_unit || 'Unit').trim();
       if (unitCandidate.toLowerCase() !== String(existing.default_purchase_unit || '').trim().toLowerCase()) validatePurchaseUnit(unitCandidate);
 
-      validatedItems.push({ item, existing, newPrice });
+      validatedItems.push({ item, existing, newPrice, isProduct, itemId });
     }
 
     const priceChanges = [];
+    let touchedProducts = false;
 
-    for (const { item, existing, newPrice } of validatedItems) {
+    for (const { item, existing, newPrice, isProduct, itemId } of validatedItems) {
       const oldPrice = parseFloat(existing.default_price) || 0;
 
       const oldUnit = String(existing.default_purchase_unit || '').trim();
@@ -602,11 +640,10 @@ export const updateSupplierOwnCatalog = async (req, res) => {
       const priceChanged = Math.abs(oldPrice - newPrice) > 0.001;
       const unitChanged = oldUnit.toLowerCase() !== newUnit.toLowerCase();
 
-      // Cafe-side "updates" list shows both price and unit edits, so the cafe can re-check the pack size.
       if (priceChanged || unitChanged) {
         priceChanges.push({
-          ingredient_id: item.ingredient_id,
-          ingredient_name: existing.ingredients?.name || 'Raw Material',
+          ...(isProduct ? { product_id: itemId, item_type: 'PRODUCT' } : { ingredient_id: itemId }),
+          ingredient_name: existing.products?.name || existing.ingredients?.name || 'Item',
           old_price: oldPrice,
           new_price: newPrice,
           difference: newPrice - oldPrice,
@@ -615,18 +652,32 @@ export const updateSupplierOwnCatalog = async (req, res) => {
         });
       }
 
-      const { error: upErr } = await supabase
-        .from('supplier_ingredients')
-        .update({
-          default_price: newPrice,
-          default_purchase_unit: newUnit
-        })
-        .match({ supplier_id: supplierId, ingredient_id: item.ingredient_id });
-      if (upErr) throw upErr;
+      if (isProduct) {
+        const { error: upProdErr } = await supabase
+          .from('supplier_products')
+          .update({
+            default_price: newPrice,
+            default_purchase_unit: newUnit
+          })
+          .match({ supplier_id: supplierId, product_id: itemId });
+        if (upProdErr) throw upProdErr;
+        await purchasingService.syncProductCostFromSuppliers(itemId);
+        touchedProducts = true;
+      } else {
+        const { error: upErr } = await supabase
+          .from('supplier_ingredients')
+          .update({
+            default_price: newPrice,
+            default_purchase_unit: newUnit
+          })
+          .match({ supplier_id: supplierId, ingredient_id: itemId });
+        if (upErr) throw upErr;
 
-      // The shop's cost follows the cheapest linked supplier price (not just the last supplier to save).
-      await syncIngredientCostFromSuppliers(item.ingredient_id);
+        // The shop's cost follows the cheapest linked supplier price (not just the last supplier to save).
+        await syncIngredientCostFromSuppliers(itemId);
+      }
     }
+    if (touchedProducts) invalidateAnalyticsCache();
 
     const { data: supplierInfo } = await supabase
       .from('suppliers')
@@ -662,12 +713,15 @@ export const acknowledgeSupplierPriceUpdates = async (req, res) => {
   try {
     const { id } = req.params;
     const ingredientId = req.body?.ingredient_id || null;
+    const productId = req.body?.product_id || null;
+    const itemId = productId || ingredientId || null;
     await logAudit('SUPPLIER_PRICE_UPDATES_READ', req.user.id, {
       supplier_id: id,
       ...(ingredientId ? { ingredient_id: ingredientId } : {}),
+      ...(productId ? { product_id: productId } : {}),
       acknowledged_by: req.user.name || req.user.username || 'Admin'
     });
-    res.json({ success: true, supplier_id: id, ingredient_id: ingredientId });
+    res.json({ success: true, supplier_id: id, ingredient_id: ingredientId, product_id: productId, item_id: itemId });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

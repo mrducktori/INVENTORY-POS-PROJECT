@@ -201,7 +201,7 @@ const PurchaseOrders = ({ initialQueue = [], onClearQueue = null }) => {
         const supplierName = String(po.suppliers?.name || '').toLowerCase();
         const status = String(po.status || '').toLowerCase();
         const itemsMatch = (po.purchase_order_items || []).some(item =>
-          String(item.ingredients?.name || '').toLowerCase().includes(q)
+          String(item.products?.name || item.ingredients?.name || '').toLowerCase().includes(q)
         );
         return poId.includes(q) || supplierName.includes(q) || status.includes(q) || itemsMatch;
       }
@@ -368,7 +368,7 @@ const PurchaseOrders = ({ initialQueue = [], onClearQueue = null }) => {
                       const isOverdue = isPOOverdue(po);
                       const daysOverdue = getPODaysOverdue(po);
                       const itemNames = (po.purchase_order_items || [])
-                        .map(i => i.ingredients?.name)
+                        .map(i => i.products?.name || i.ingredients?.name)
                         .filter(Boolean);
 
                       return (
@@ -421,7 +421,7 @@ const PurchaseOrders = ({ initialQueue = [], onClearQueue = null }) => {
                             </td>
                             <td className="px-6 py-4 text-sm font-medium text-gray-600 max-w-[260px]">
                               <div className="font-bold text-gray-800">
-                                {po.purchase_order_items ? `${po.purchase_order_items.length} ingredient${po.purchase_order_items.length === 1 ? '' : 's'}` : '0 items'}
+                                {po.purchase_order_items ? `${po.purchase_order_items.length} item${po.purchase_order_items.length === 1 ? '' : 's'}` : '0 items'}
                               </div>
                               {itemNames.length > 0 && (
                                 <div className="text-xs text-gray-500 truncate" title={itemNames.join(', ')}>
@@ -594,7 +594,7 @@ const PurchaseOrders = ({ initialQueue = [], onClearQueue = null }) => {
                                   <table className="w-full text-left border-collapse whitespace-nowrap">
                                     <thead>
                                       <tr className="bg-gray-50 border-b border-gray-100">
-                                        <th className="px-4 py-2 text-xs font-bold text-gray-500 uppercase tracking-wider">Ingredient</th>
+                                        <th className="px-4 py-2 text-xs font-bold text-gray-500 uppercase tracking-wider">Item</th>
                                         <th className="px-4 py-2 text-xs font-bold text-gray-500 uppercase tracking-wider">Supplier Status</th>
                                         <th className="px-4 py-2 text-xs font-bold text-gray-500 uppercase tracking-wider text-right">Ordered</th>
                                         <th className="px-4 py-2 text-xs font-bold text-gray-500 uppercase tracking-wider text-right">Received</th>
@@ -614,7 +614,14 @@ const PurchaseOrders = ({ initialQueue = [], onClearQueue = null }) => {
                                           <React.Fragment key={item.id}>
                                             <tr className="hover:bg-gray-50/50 transition-colors">
                                               <td className="px-4 py-3 text-base font-bold text-gray-900">
-                                                {item.ingredients?.name || 'Unknown'}
+                                                <div className="flex items-center gap-2">
+                                                  {item.product_id && (
+                                                    <span className="px-1.5 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-zinc-200 text-zinc-800">
+                                                      Product
+                                                    </span>
+                                                  )}
+                                                  <span>{item.products?.name || item.ingredients?.name || 'Unknown'}</span>
+                                                </div>
                                               </td>
                                               
                                               <td className="px-4 py-3">

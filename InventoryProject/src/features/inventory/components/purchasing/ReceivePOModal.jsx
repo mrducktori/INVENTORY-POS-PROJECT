@@ -13,10 +13,14 @@ const ReceivePOModal = ({ po, onClose, onSubmit }) => {
     const todayManila = getManilaDateOnly();
     return (po.purchase_order_items || []).map(item => {
       const isFullyReceivedAlready = item.is_received || (item.quantity_received || 0) >= (item.quantity || 0);
-      const rawPerishable = item.ingredients?.is_perishable;
-      const isPerishable = rawPerishable === false || rawPerishable === 'false' ? false : true;
+      const isProduct = Boolean(item.product_id || item.products);
+      const itemMeta = item.products || item.ingredients;
+      const rawPerishable = itemMeta?.is_perishable;
+      const isPerishable = isProduct
+        ? Number(itemMeta?.shelf_life_days) > 0
+        : (rawPerishable === false || rawPerishable === 'false' ? false : true);
       const supplierExpiry = item.expiry_date ? String(item.expiry_date).split('T')[0] : '';
-      const shelfDays = Number(item.ingredients?.default_shelf_life_days) || 0;
+      const shelfDays = Number(itemMeta?.default_shelf_life_days || itemMeta?.shelf_life_days) || 0;
       const defaultExpiry = supplierExpiry || (isPerishable && shelfDays > 0 ? addDaysManila(todayManila, shelfDays) : '');
       return {
         ...item,
@@ -38,15 +42,18 @@ const ReceivePOModal = ({ po, onClose, onSubmit }) => {
   const poIngredients = useMemo(() => {
     const seen = new Set();
     return (po.purchase_order_items || [])
-      .map((item) => ({
-        id: item.ingredient_id || item.ingredients?.id,
-        name: item.ingredients?.name || 'Ingredient',
-        unit: item.ingredients?.unit || item.purchase_unit || '',
-        purchase_unit: item.purchase_unit || item.ingredients?.purchase_unit || ''
-      }))
-      .filter((ing) => {
-        if (!ing.id || seen.has(String(ing.id))) return false;
-        seen.add(String(ing.id));
+      .map((item) => {
+        const meta = item.products || item.ingredients;
+        return {
+          id: item.product_id || item.ingredient_id || meta?.id,
+          name: meta?.name || 'Item',
+          unit: item.products ? 'pcs' : (item.ingredients?.unit || item.purchase_unit || ''),
+          purchase_unit: item.purchase_unit || item.ingredients?.purchase_unit || ''
+        };
+      })
+      .filter((entry) => {
+        if (!entry.id || seen.has(String(entry.id))) return false;
+        seen.add(String(entry.id));
         return true;
       });
   }, [po.purchase_order_items]);
@@ -61,13 +68,14 @@ const ReceivePOModal = ({ po, onClose, onSubmit }) => {
         if (isFullyReceivedAlready) return poItem;
 
         const maxRemaining = Math.max(0, (poItem.quantity || 0) - (poItem.quantity_received || 0));
-        const poIngId = String(poItem.ingredient_id || poItem.ingredients?.id || '');
-        const poIngName = String(poItem.ingredients?.name || '').trim().toLowerCase();
+        const meta = poItem.products || poItem.ingredients;
+        const poItemId = String(poItem.product_id || poItem.ingredient_id || meta?.id || '');
+        const poItemName = String(meta?.name || '').trim().toLowerCase();
 
         const match = validatedItems.find(
           (v) =>
-            (poIngId && String(v.matched_ingredient_id) === poIngId) ||
-            (poIngName && String(v.matched_ingredient_name || '').trim().toLowerCase() === poIngName)
+            (poItemId && String(v.matched_ingredient_id) === poItemId) ||
+            (poItemName && String(v.matched_ingredient_name || '').trim().toLowerCase() === poItemName)
         );
         if (!match) return poItem;
 
@@ -119,7 +127,12 @@ const ReceivePOModal = ({ po, onClose, onSubmit }) => {
   };
 
   const todayManila = getManilaDateOnly();
-  const isPerishableItem = (item) => !(item.ingredients?.is_perishable === false || item.ingredients?.is_perishable === 'false');
+  const isPerishableItem = (item) => {
+    if (item.product_id || item.products) {
+      return Number(item.products?.shelf_life_days) > 0;
+    }
+    return !(item.ingredients?.is_perishable === false || item.ingredients?.is_perishable === 'false');
+  };
   const itemsToSubmit = items
     .filter(item => !(item.is_received || (item.quantity_received || 0) >= (item.quantity || 0)) && item.received_now > 0)
     .map(item => ({
@@ -229,7 +242,16 @@ const ReceivePOModal = ({ po, onClose, onSubmit }) => {
                     <div key={item.id} className={`flex flex-col gap-3 p-4 border rounded-xl transition-all ${isFullyReceivedAlready ? 'bg-zinc-50 border-zinc-200 opacity-70' : 'bg-white border-zinc-200 hover:border-zinc-300 shadow-2xs'}`}>
                       <div className="flex flex-col md:flex-row md:items-center gap-4">
                         <div className="flex-1">
-                          <div className="text-sm md:text-base font-bold text-zinc-900">{item.ingredients?.name}</div>
+                          <div className="flex items-center gap-2">
+                            {item.product_id && (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-zinc-200 text-zinc-800">
+                                Product
+                              </span>
+                            )}
+                            <span className="text-sm md:text-base font-bold text-zinc-900">
+                              {item.products?.name || item.ingredients?.name || 'Item'}
+                            </span>
+                          </div>
                           <div className="text-xs font-semibold text-zinc-500 mt-0.5">
                             Ordered: {formatNum(item.quantity)} {item.purchase_unit} • Previously Received: {formatNum(item.quantity_received || 0)}
                           </div>
@@ -333,9 +355,11 @@ const ReceivePOModal = ({ po, onClose, onSubmit }) => {
                               <span className="text-[11px] text-zinc-500 font-medium">Does not expire</span>
                             ) : item.received_now > 0 && expiryError(item) ? (
                               <span className="text-[11px] text-red-600 font-semibold">{expiryError(item)}</span>
-                            ) : item.ingredients?.default_shelf_life_days > 0 ? (
+                            ) : (item.ingredients?.default_shelf_life_days > 0 || item.products?.shelf_life_days > 0) ? (
                               <span className="text-[11px] text-zinc-500 font-medium">
-                                {{ ITEM: 'Item setting', CATEGORY: 'Default from category' }[item.ingredients?.shelf_life_source] || 'Default shelf life'}: {item.ingredients.default_shelf_life_days} days
+                                {item.products?.shelf_life_days > 0
+                                  ? `Product shelf life: ${item.products.shelf_life_days} days`
+                                  : `${({ ITEM: 'Item setting', CATEGORY: 'Default from category' }[item.ingredients?.shelf_life_source] || 'Default shelf life')}: ${item.ingredients.default_shelf_life_days} days`}
                               </span>
                             ) : null}
                           </div>
@@ -428,10 +452,10 @@ const ReceivePOModal = ({ po, onClose, onSubmit }) => {
                     return (
                       <div key={item.id} className="p-3.5 flex items-center justify-between text-xs md:text-sm">
                         <div>
-                          <div className="font-bold text-zinc-900">{item.ingredients?.name}</div>
+                          <div className="font-bold text-zinc-900">{item.products?.name || item.ingredients?.name}</div>
                           <div className="text-zinc-500 font-medium">
                             Receiving: {item.quantity_received_now} {item.purchase_unit}
-                            {conv > 1 && ` (+${baseUnits.toLocaleString()} ${item.ingredients?.unit || 'base units'})`}
+                            {conv > 1 && ` (+${baseUnits.toLocaleString()} ${item.products ? 'pcs' : (item.ingredients?.unit || 'base units')})`}
                           </div>
                           <div className="text-[11px] text-zinc-500 font-medium mt-0.5">
                             Batch: <span className="font-semibold text-zinc-700">{item.batch_code || 'Auto-generated'}</span>

@@ -23,7 +23,7 @@ const DemandForecasting = ({ onOrderToPO = null }) => {
     ingPage, setIngPage, ingSortField, ingSortDirection, handleIngSort,
     categories, filteredIngredients, paginatedIngredients,
     fetchIngredientForecast, handleToggleSelectAll, handleToggleItemSelect,
-    handleClearSelection, handleResetIngredientFilters, handleOrderAllCritical, handleOpenSingleItemPO, handleOpenBatchPO,
+    handleClearSelection, handleResetIngredientFilters, handleOrderAllCritical, handleOpenSingleItemPO, handleOpenBatchPO, handleOrderProductPO,
     loadingProducts, productSearch, setProductSearch,
     productCategory, setProductCategory, prodPage, setProdPage,
     prodSortField, prodSortDirection, handleProdSort,
@@ -174,6 +174,7 @@ const DemandForecasting = ({ onOrderToPO = null }) => {
           onRefreshForecast={handleRefreshForecast}
           longRange={longRange}
           onToggleLongRange={handleToggleLongRange}
+          onOrderProductPO={handleOrderProductPO}
         />
       )}
 

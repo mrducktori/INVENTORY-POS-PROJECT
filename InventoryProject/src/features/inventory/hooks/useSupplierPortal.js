@@ -20,7 +20,9 @@ export const poHasAllValidExpiries = (po, todayManila = getManilaDateOnly()) => 
   for (const item of items) {
     if (item.supplier_response?.status === 'UNAVAILABLE') continue;
     if (item.is_received || Number(item.quantity_received || 0) >= Number(item.quantity || 0)) continue;
-    const isPerishable = !(item.ingredients?.is_perishable === false || item.ingredients?.is_perishable === 'false');
+    const isPerishable = item.product_id || item.products
+      ? Number(item.products?.shelf_life_days) > 0
+      : !(item.ingredients?.is_perishable === false || item.ingredients?.is_perishable === 'false');
     if (!isPerishable) continue;
     const exp = item.expiry_date ? String(item.expiry_date).split('T')[0] : '';
     if (!exp || exp < todayManila) return false;
@@ -166,7 +168,7 @@ export const useSupplierPortal = () => {
         const poId = String(po.id || '').toLowerCase();
         const status = String(po.status || '').toLowerCase();
         const itemsMatch = (po.purchase_order_items || []).some(item =>
-          String(item.ingredients?.name || '').toLowerCase().includes(q)
+          String(item.products?.name || item.ingredients?.name || '').toLowerCase().includes(q)
         );
         return poId.includes(q) || status.includes(q) || itemsMatch;
       }

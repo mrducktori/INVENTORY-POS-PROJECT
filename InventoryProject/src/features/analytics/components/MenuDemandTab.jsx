@@ -34,14 +34,20 @@ const TrendCell = ({ pct }) => {
 
 const STOCK_BADGE = {
   OUT_OF_STOCK: ['Out of stock', 'bg-rose-50 text-rose-700 border-rose-200'],
-  REORDER_NOW: ['Make more', 'bg-rose-50 text-rose-700 border-rose-200'],
+  REORDER_NOW: ['Reorder soon', 'bg-rose-50 text-rose-700 border-rose-200'],
   BELOW_MANUAL_THRESHOLD: ['Running low', 'bg-amber-50 text-amber-700 border-amber-200'],
 };
 
-// Stock-tracked items (e.g. a batch of cookies) get cover and a suggested quantity; made-to-order items have no stock.
+// Stock-tracked items (e.g. cookies, bottled cold brew) get cover and supplier/bake restock guidance; made-to-order items have no stock.
 const StockCell = ({ plan }) => {
   if (!plan) return <span className="text-zinc-400 text-xs">Made to order</span>;
+  const sup = (plan.available_suppliers || [])[0] || null;
   const badge = STOCK_BADGE[plan.alert];
+  const badgeLabel = badge
+    ? (plan.alert === 'REORDER_NOW' && !sup ? 'Make more' : badge[0])
+    : null;
+  const actionQty = sup ? (plan.suggested_order_qty ?? plan.suggested_make_qty) : plan.suggested_make_qty;
+  const actionVerb = sup ? 'order' : 'make';
   return (
     <div>
       <span className="font-mono font-semibold text-zinc-900">{plan.stock}</span> <span className="text-xs text-zinc-500">in stock</span>
@@ -49,12 +55,22 @@ const StockCell = ({ plan }) => {
         {plan.days_of_cover == null ? 'No recent sales' : `Lasts about ${formatNum(plan.days_of_cover)} days`}
       </div>
       {plan.shelf_life_days && <div className="text-xs text-zinc-400">Keeps {plan.shelf_life_days} days</div>}
+      {sup && (
+        <div className="text-[11px] text-zinc-500 font-medium">
+          Supplier: {sup.supplier_name} ({sup.lead_time_days}d lead)
+        </div>
+      )}
+      {plan.on_order_qty > 0 && (
+        <div className="text-[11px] font-semibold text-sky-700">
+          On order: {formatNum(plan.on_order_qty)} pcs
+        </div>
+      )}
       {plan.waste_risk_qty > 0 && (
         <div className="text-xs font-semibold text-amber-700">May go to waste: about {plan.waste_risk_qty}</div>
       )}
       {badge && (
         <span className={`mt-1 inline-flex px-2 py-0.5 rounded-full text-xs font-bold border ${badge[1]}`}>
-          {badge[0]}{plan.suggested_make_qty > 0 ? ` · make ~${plan.suggested_make_qty}` : ''}
+          {badgeLabel}{actionQty > 0 ? ` · ${actionVerb} ~${actionQty}` : ''}
         </span>
       )}
     </div>
@@ -108,6 +124,7 @@ const MenuDemandTab = ({
   onRefreshForecast,
   longRange,
   onToggleLongRange,
+  onOrderProductPO,
 }) => {
   const valueKey = longRange ? 'nextHorizon' : 'next7';
   const periodLabel = longRange ? `next ${forecast?.horizonDays || 56} days` : 'next 7 days';
@@ -288,14 +305,25 @@ const MenuDemandTab = ({
                       <td className="py-3.5 px-4 whitespace-nowrap"><TrendCell pct={item.trendPct} /></td>
                       <td className="py-3.5 px-4 whitespace-nowrap"><AccuracyCell p={item} /></td>
                       <td className="py-3.5 px-4 text-zinc-600 min-w-[240px] max-w-xs">{item.insight}</td>
-                      <td className="py-3.5 px-4 text-right">
-                        <button
-                          type="button"
-                          onClick={() => onOpenDetail(item)}
-                          className="px-3 py-1.5 rounded-lg bg-zinc-100 hover:bg-zinc-200 text-zinc-800 text-xs font-semibold transition-colors cursor-pointer"
-                        >
-                          See charts
-                        </button>
+                      <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          {(item.stockPlan?.available_suppliers || []).length > 0 && (item.stockPlan?.suggested_order_qty > 0 || item.stockPlan?.alert) && typeof onOrderProductPO === 'function' && (
+                            <button
+                              type="button"
+                              onClick={() => onOrderProductPO(item)}
+                              className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-black text-white text-xs font-semibold transition-colors cursor-pointer"
+                            >
+                              Order
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => onOpenDetail(item)}
+                            className="px-3 py-1.5 rounded-lg bg-zinc-100 hover:bg-zinc-200 text-zinc-800 text-xs font-semibold transition-colors cursor-pointer"
+                          >
+                            See charts
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}

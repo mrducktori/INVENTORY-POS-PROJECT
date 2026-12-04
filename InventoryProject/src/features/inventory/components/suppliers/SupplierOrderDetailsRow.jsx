@@ -52,7 +52,7 @@ const SupplierOrderDetailsRow = ({ po, onOpenReviewModal, onSaveItemExpiries }) 
     if (pastItem) {
       setExpiryMsg({
         type: 'error',
-        text: `Expiration date for ${pastItem.ingredients?.name || 'item'} cannot be in the past.`
+        text: `Expiration date for ${pastItem.products?.name || pastItem.ingredients?.name || 'item'} cannot be in the past.`
       });
       return;
     }
@@ -155,15 +155,26 @@ const SupplierOrderDetailsRow = ({ po, onOpenReviewModal, onSaveItemExpiries }) 
                     const dec = item.shop_decision;
                     const isUnavailable = resp?.status === 'UNAVAILABLE';
                     const isFullyReceived = item.is_received || Number(item.quantity_received || 0) >= Number(item.quantity || 0);
-                    const isPerishable = !(item.ingredients?.is_perishable === false || item.ingredients?.is_perishable === 'false');
+                    const isPerishable = item.product_id || item.products
+                      ? Number(item.products?.shelf_life_days) > 0
+                      : !(item.ingredients?.is_perishable === false || item.ingredients?.is_perishable === 'false');
                     const draft = draftExpiries[item.id] || { expiry_date: '', batch_code: '' };
                     const hasValidExp = Boolean(draft.expiry_date && draft.expiry_date >= todayManila);
+                    const itemDisplayName = item.products?.name || item.ingredients?.name || 'Unknown';
+                    const itemRefId = String(item.product_id || item.ingredient_id || '').substring(0, 8);
 
                     return (
                       <tr key={item.id} className="hover:bg-gray-50/50 transition-colors">
                         <td className="px-5 py-4">
-                          <div className="text-sm font-bold text-gray-900">{item.ingredients?.name || 'Unknown'}</div>
-                          <div className="text-[10px] text-gray-500 mt-0.5">ID: {item.ingredient_id.substring(0, 8)}</div>
+                          <div className="flex items-center gap-2">
+                            {item.product_id && (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-zinc-200 text-zinc-800">
+                                Product
+                              </span>
+                            )}
+                            <span className="text-sm font-bold text-gray-900">{itemDisplayName}</span>
+                          </div>
+                          <div className="text-[10px] text-gray-500 mt-0.5">ID: {itemRefId}</div>
                         </td>
                         <td className="px-5 py-4">
                           {resp ? (

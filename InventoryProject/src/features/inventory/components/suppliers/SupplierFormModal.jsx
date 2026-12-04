@@ -3,7 +3,7 @@ import { INPUT_LIMITS, validateAmountInput } from '../../../../utils/validationU
 import { useEscapeGuard } from '../../../../components/shared/useEscapeGuard';
 import UnsavedNotice from '../../../../components/shared/UnsavedNotice';
 
-const CATEGORIES = ['All', 'Coffee & Tea', 'Dairy', 'Syrups & Powders', 'Packaging'];
+const CATEGORIES = ['All', 'Coffee & Tea', 'Dairy', 'Syrups & Powders', 'Packaging', 'Stocked Products'];
 
 const classifyIngredient = (name) => {
   const upper = (name || '').toUpperCase();
@@ -23,19 +23,32 @@ const SupplierFormModal = ({
   isOpen,
   editingSupplier,
   ingredients,
+  products = [],
   onClose,
   onSave
 }) => {
   const [formData, setFormData] = useState(() => {
     if (editingSupplier) {
-      // Map existing supplier_ingredients into items state keyed by ingredient_id
+      // Map both supplier_ingredients (ing:<id>) and supplier_products (prod:<id>) into unified state.
       const itemsMap = {};
       (editingSupplier.supplier_ingredients || []).forEach((si) => {
-        itemsMap[si.ingredient_id] = {
+        itemsMap[`ing:${si.ingredient_id}`] = {
           selected: true,
+          itemType: 'ingredient',
+          rawId: si.ingredient_id,
           price: si.default_price != null ? si.default_price : '',
           purchase_unit: si.default_purchase_unit || '',
           conversion_factor: si.default_conversion_factor != null ? si.default_conversion_factor : ''
+        };
+      });
+      (editingSupplier.supplier_products || []).forEach((sp) => {
+        itemsMap[`prod:${sp.product_id}`] = {
+          selected: true,
+          itemType: 'product',
+          rawId: sp.product_id,
+          price: sp.default_price != null ? sp.default_price : '',
+          purchase_unit: sp.default_purchase_unit || '',
+          conversion_factor: sp.default_conversion_factor != null ? sp.default_conversion_factor : ''
         };
       });
 
@@ -77,71 +90,91 @@ const SupplierFormModal = ({
   const [itemToAddId, setItemToAddId] = useState('');
   const [validationError, setValidationError] = useState('');
 
-  const categorizedIngredients = useMemo(() => {
-    return ingredients.map((ing) => ({
+  const catalogEntries = useMemo(() => [
+    ...ingredients.map((ing) => ({
       ...ing,
+      key: `ing:${ing.id}`,
+      rawId: ing.id,
+      itemType: 'ingredient',
       category: classifyIngredient(ing.name)
-    }));
-  }, [ingredients]);
+    })),
+    ...products.map((prod) => ({
+      id: prod.id,
+      key: `prod:${prod.id}`,
+      rawId: prod.id,
+      itemType: 'product',
+      name: prod.name,
+      unit: 'pcs',
+      purchase_unit: String(prod.category || '').toUpperCase() === 'BREWED' ? 'Bottle' : 'Piece',
+      conversion_factor: 1,
+      cost_per_purchase_unit: Number(prod.estimated_cost) || 0,
+      category: 'Stocked Products'
+    }))
+  ], [ingredients, products]);
 
   // Isolated catalog: display ONLY items this supplier currently offers.
-  const offeredIngredients = useMemo(() => {
-    return categorizedIngredients.filter((ing) => {
-      if (!formData.items[ing.id]?.selected) return false;
-      if (selectedCat !== 'All' && ing.category !== selectedCat) return false;
+  const offeredEntries = useMemo(() => {
+    return catalogEntries.filter((entry) => {
+      if (!formData.items[entry.key]?.selected) return false;
+      if (selectedCat !== 'All' && entry.category !== selectedCat) return false;
       if (!searchQuery.trim()) return true;
-      return ing.name.toLowerCase().includes(searchQuery.toLowerCase());
+      return entry.name.toLowerCase().includes(searchQuery.toLowerCase());
     });
-  }, [categorizedIngredients, formData.items, selectedCat, searchQuery]);
+  }, [catalogEntries, formData.items, selectedCat, searchQuery]);
 
   // Unassigned master inventory items available to add explicitly.
   const availableToAdd = useMemo(() => {
-    return categorizedIngredients
-      .filter((ing) => !formData.items[ing.id]?.selected)
-      .filter((ing) => selectedCat === 'All' || ing.category === selectedCat)
+    return catalogEntries
+      .filter((entry) => !formData.items[entry.key]?.selected)
+      .filter((entry) => selectedCat === 'All' || entry.category === selectedCat)
       .sort((a, b) => a.name.localeCompare(b.name));
-  }, [categorizedIngredients, formData.items, selectedCat]);
+  }, [catalogEntries, formData.items, selectedCat]);
 
-  const handleAddOfferedItem = (ingId = itemToAddId) => {
-    const ing = ingredients.find((i) => String(i.id) === String(ingId));
-    if (!ing) return;
+  const handleAddOfferedItem = (entryKey = itemToAddId) => {
+    const entry = catalogEntries.find((i) => i.key === entryKey);
+    if (!entry) return;
     setFormData((prev) => ({
       ...prev,
       items: {
         ...prev.items,
-        [ing.id]: {
+        [entry.key]: {
           selected: true,
-          price: ing.cost_per_purchase_unit || 0,
-          purchase_unit: ing.purchase_unit || 'Unit',
-          conversion_factor: ing.conversion_factor || 1
+          itemType: entry.itemType,
+          rawId: entry.rawId,
+          price: entry.cost_per_purchase_unit || 0,
+          purchase_unit: entry.purchase_unit || 'Unit',
+          conversion_factor: entry.conversion_factor || 1
         }
       }
     }));
     setItemToAddId('');
   };
 
-  const handleRemoveOfferedItem = (ingId) => {
+  const handleRemoveOfferedItem = (entryKey) => {
     setFormData((prev) => {
       const next = { ...prev.items };
-      delete next[ingId];
+      delete next[entryKey];
       return { ...prev, items: next };
     });
   };
 
-  const handleFieldChange = (ingId, field, val) => {
+  const handleFieldChange = (entryKey, field, val) => {
     setFormData((prev) => ({
       ...prev,
       items: {
         ...prev.items,
-        [ingId]: {
-          ...prev.items[ingId],
+        [entryKey]: {
+          ...prev.items[entryKey],
           [field]: val
         }
       }
     }));
   };
 
-  const selectedCount = Object.keys(formData.items).length;
+  const selectedEntriesList = Object.entries(formData.items).filter(([, item]) => item?.selected);
+  const selectedCount = selectedEntriesList.length;
+  const selectedIngCount = selectedEntriesList.filter(([, item]) => item.itemType !== 'product').length;
+  const selectedProdCount = selectedEntriesList.filter(([, item]) => item.itemType === 'product').length;
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -169,25 +202,25 @@ const SupplierFormModal = ({
       return;
     }
 
-    const selectedEntries = Object.entries(formData.items).filter(([, item]) => item.selected);
     const ingredientItems = [];
+    const productItems = [];
 
-    for (const [ingId, item] of selectedEntries) {
-      const defaultIng = ingredients.find((i) => i.id === ingId);
-      const ingName = defaultIng?.name || 'item';
-      const purchaseUnit = String(item.purchase_unit || defaultIng?.purchase_unit || 'Unit').trim();
+    for (const [entryKey, item] of selectedEntriesList) {
+      const entry = catalogEntries.find((c) => c.key === entryKey);
+      const itemName = entry?.name || 'item';
+      const purchaseUnit = String(item.purchase_unit || entry?.purchase_unit || 'Unit').trim();
 
       if (!purchaseUnit || purchaseUnit.length > 40) {
-        setValidationError(`Purchase unit for ${ingName} must be between 1 and 40 characters.`);
+        setValidationError(`Purchase unit for ${itemName} must be between 1 and 40 characters.`);
         return;
       }
 
       const rawFactor =
         item.conversion_factor === '' || item.conversion_factor === null || item.conversion_factor === undefined
-          ? (defaultIng?.conversion_factor ?? 1)
+          ? (entry?.conversion_factor ?? 1)
           : item.conversion_factor;
       const factorCheck = validateAmountInput(rawFactor, {
-        label: `Conversion factor for ${ingName}`,
+        label: `Conversion factor for ${itemName}`,
         min: INPUT_LIMITS.CONVERSION_FACTOR_MIN,
         max: INPUT_LIMITS.CONVERSION_FACTOR_MAX
       });
@@ -201,7 +234,7 @@ const SupplierFormModal = ({
           ? 0
           : item.price;
       const priceCheck = validateAmountInput(rawPrice, {
-        label: `Price for ${ingName}`,
+        label: `Price for ${itemName}`,
         min: 0,
         max: INPUT_LIMITS.PURCHASE_COST_MAX
       });
@@ -210,12 +243,16 @@ const SupplierFormModal = ({
         return;
       }
 
-      ingredientItems.push({
-        ingredient_id: ingId,
+      const rowPayload = {
         default_price: priceCheck.numericValue,
         default_purchase_unit: purchaseUnit,
         default_conversion_factor: factorCheck.numericValue
-      });
+      };
+      if (item.itemType === 'product' || entry?.itemType === 'product') {
+        productItems.push({ ...rowPayload, product_id: item.rawId || entry?.rawId });
+      } else {
+        ingredientItems.push({ ...rowPayload, ingredient_id: item.rawId || entry?.rawId });
+      }
     }
 
     onSave({
@@ -226,7 +263,9 @@ const SupplierFormModal = ({
       address: trimmedAddress,
       lead_time_days: formData.lead_time_days === '' ? undefined : Number(formData.lead_time_days),
       ingredient_items: ingredientItems,
-      ingredient_ids: ingredientItems.map((i) => i.ingredient_id)
+      ingredient_ids: ingredientItems.map((i) => i.ingredient_id),
+      product_items: productItems,
+      product_ids: productItems.map((p) => p.product_id)
     });
   };
 
@@ -251,7 +290,7 @@ const SupplierFormModal = ({
               {editingSupplier ? `Edit Supplier: ${editingSupplier.name}` : 'Add New Supplier'}
             </h2>
             <p className="m-0 text-xs text-zinc-400 mt-0.5">
-              Configure supplier profile and agreed raw material pricing
+              Configure supplier profile and agreed raw material / product pricing
             </p>
           </div>
           <button
@@ -393,9 +432,9 @@ const SupplierFormModal = ({
                       ? 'All inventory items in this filter are already in catalog'
                       : `Select an item from inventory to add (${availableToAdd.length} available)...`}
                   </option>
-                  {availableToAdd.map((ing) => (
-                    <option key={ing.id} value={ing.id}>
-                      {ing.name} ({ing.unit}) — {ing.category}
+                  {availableToAdd.map((entry) => (
+                    <option key={entry.key} value={entry.key}>
+                      {entry.itemType === 'product' ? '[Product] ' : ''}{entry.name} ({entry.unit}) — {entry.category}
                     </option>
                   ))}
                 </select>
@@ -442,30 +481,33 @@ const SupplierFormModal = ({
               </div>
 
               <div className="border border-zinc-200 rounded-xl overflow-hidden divide-y divide-zinc-200 max-h-96 overflow-y-auto">
-                {offeredIngredients.length === 0 ? (
+                {offeredEntries.length === 0 ? (
                   <div className="p-8 text-center text-xs font-medium text-zinc-500 bg-zinc-50/40">
                     {selectedCount === 0
                       ? 'No items in this supplier catalog yet. Select an item above to add it.'
                       : 'No offered items match the current search/category filter.'}
                   </div>
                 ) : (
-                  offeredIngredients.map((ing) => {
-                    const itemConfig = formData.items[ing.id];
+                  offeredEntries.map((entry) => {
+                    const itemConfig = formData.items[entry.key];
                     const price = parseFloat(itemConfig?.price) || 0;
-                    const factor = parseFloat(itemConfig?.conversion_factor) || parseFloat(ing.conversion_factor) || 1;
+                    const factor = parseFloat(itemConfig?.conversion_factor) || parseFloat(entry.conversion_factor) || 1;
                     const costPerBase = factor > 0 ? price / factor : price;
 
                     return (
                       <div
-                        key={ing.id}
+                        key={entry.key}
                         className="p-3.5 bg-zinc-50/70 transition-colors"
                       >
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                          <div className="flex items-center gap-2.5">
-                            <div>
-                              <span className="font-bold text-sm text-zinc-900">{ing.name}</span>
-                              <span className="text-xs text-zinc-400 ml-2">Base: {ing.unit}</span>
-                            </div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            {entry.itemType === 'product' && (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-zinc-200 text-zinc-800">
+                                Product
+                              </span>
+                            )}
+                            <span className="font-bold text-sm text-zinc-900">{entry.name}</span>
+                            <span className="text-xs text-zinc-400">Base: {entry.unit}</span>
                           </div>
 
                           <div className="flex flex-wrap items-center gap-2 sm:gap-3">
@@ -475,21 +517,21 @@ const SupplierFormModal = ({
                                 type="text"
                                 maxLength={40}
                                 value={itemConfig.purchase_unit || ''}
-                                onChange={(e) => handleFieldChange(ing.id, 'purchase_unit', e.target.value)}
-                                placeholder="e.g. 1 kg Bag"
+                                onChange={(e) => handleFieldChange(entry.key, 'purchase_unit', e.target.value)}
+                                placeholder={entry.itemType === 'product' ? 'e.g. Piece, Box' : 'e.g. 1 kg Bag'}
                                 className="w-28 px-2 py-1 text-xs border border-zinc-300 rounded font-semibold bg-white focus:outline-none focus:ring-1 focus:ring-black"
                               />
                             </div>
 
                             <div className="flex items-center gap-1.5">
-                              <span className="text-[11px] font-bold text-zinc-500 uppercase">Yield ({ing.unit}):</span>
+                              <span className="text-[11px] font-bold text-zinc-500 uppercase">Yield ({entry.unit}):</span>
                               <input
                                 type="number"
                                 min={INPUT_LIMITS.CONVERSION_FACTOR_MIN}
                                 max={INPUT_LIMITS.CONVERSION_FACTOR_MAX}
                                 step="any"
                                 value={itemConfig.conversion_factor || ''}
-                                onChange={(e) => handleFieldChange(ing.id, 'conversion_factor', e.target.value)}
+                                onChange={(e) => handleFieldChange(entry.key, 'conversion_factor', e.target.value)}
                                 className="w-20 px-2 py-1 text-xs border border-zinc-300 rounded font-semibold bg-white focus:outline-none focus:ring-1 focus:ring-black font-mono"
                               />
                             </div>
@@ -511,7 +553,7 @@ const SupplierFormModal = ({
                                   max="1000000"
                                   step="0.01"
                                   value={itemConfig.price || ''}
-                                  onChange={(e) => handleFieldChange(ing.id, 'price', e.target.value)}
+                                  onChange={(e) => handleFieldChange(entry.key, 'price', e.target.value)}
                                   placeholder="0.00"
                                   className="w-24 px-2 py-1 text-xs border border-zinc-300 rounded font-black bg-white focus:outline-none focus:ring-1 focus:ring-black font-mono text-zinc-950"
                                 />
@@ -519,14 +561,14 @@ const SupplierFormModal = ({
                             )}
 
                             <div className="text-[11px] font-mono text-zinc-500 whitespace-nowrap hidden lg:block">
-                              = ₱{costPerBase.toFixed(3)}/{ing.unit}
+                              = ₱{costPerBase.toFixed(3)}/{entry.unit}
                             </div>
 
                             <button
                               type="button"
-                              onClick={() => handleRemoveOfferedItem(ing.id)}
-                              title={`Remove ${ing.name} from supplier catalog`}
-                              aria-label={`Remove ${ing.name}`}
+                              onClick={() => handleRemoveOfferedItem(entry.key)}
+                              title={`Remove ${entry.name} from supplier catalog`}
+                              aria-label={`Remove ${entry.name}`}
                               className="p-1 text-zinc-400 hover:text-rose-600 rounded transition-colors cursor-pointer bg-transparent border-none"
                             >
                               <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
@@ -545,7 +587,7 @@ const SupplierFormModal = ({
 
           <div className="px-6 py-4 border-t border-zinc-200 bg-zinc-50 flex justify-between items-center shrink-0">
             <span className="text-xs text-zinc-500 font-medium">
-              {selectedCount} ingredients will be linked to this supplier.
+              {selectedIngCount} raw materials{selectedProdCount > 0 ? ` and ${selectedProdCount} products` : ''} will be linked to this supplier.
               {isDirty && <span className="ml-2 font-semibold text-amber-600">Unsaved changes</span>}
             </span>
             <div className="flex gap-3">

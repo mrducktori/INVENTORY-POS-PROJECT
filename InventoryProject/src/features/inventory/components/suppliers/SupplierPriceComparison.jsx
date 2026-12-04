@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import Pagination from '../../../../components/shared/Pagination';
 
-const CATEGORIES = ['All', 'Coffee & Tea', 'Dairy', 'Syrups & Powders', 'Packaging'];
+const CATEGORIES = ['All', 'Coffee & Tea', 'Dairy', 'Syrups & Powders', 'Packaging', 'Stocked Products'];
 
 const classifyIngredient = (name) => {
   const upper = (name || '').toUpperCase();
@@ -17,7 +17,7 @@ const classifyIngredient = (name) => {
   return 'Syrups & Powders';
 };
 
-const SupplierPriceComparison = ({ suppliers, ingredients, onEditSupplier }) => {
+const SupplierPriceComparison = ({ suppliers, ingredients, products = [], onEditSupplier }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [currentPage, setCurrentPage] = useState(1);
@@ -33,18 +33,26 @@ const SupplierPriceComparison = ({ suppliers, ingredients, onEditSupplier }) => 
     setCurrentPage(1);
   };
 
-  // Build matrix: for every ingredient, gather all suppliers offering it
+  // Build matrix for every ingredient and stock-tracked product across all suppliers.
   const comparisonData = useMemo(() => {
-    return ingredients.map((ing) => {
-      const category = classifyIngredient(ing.name);
+    const normalizeRow = (item, isProduct) => {
+      const category = isProduct ? 'Stocked Products' : classifyIngredient(item.name);
+      const baseUnit = isProduct ? 'pcs' : item.unit;
+      const defaultPurchaseUnit = isProduct
+        ? (String(item.category || '').toUpperCase() === 'BREWED' ? 'Bottle' : 'Piece')
+        : (item.purchase_unit || 'Unit');
+      const defaultFactor = isProduct ? 1 : (parseFloat(item.conversion_factor) || 1);
+      const baselineCost = isProduct ? (Number(item.estimated_cost) || 0) : (Number(item.cost_per_purchase_unit) || 0);
 
       const offerings = [];
       suppliers.forEach((supp) => {
-        const mapping = (supp.supplier_ingredients || []).find((si) => si.ingredient_id === ing.id);
+        const mapping = isProduct
+          ? (supp.supplier_products || []).find((sp) => sp.product_id === item.id)
+          : (supp.supplier_ingredients || []).find((si) => si.ingredient_id === item.id);
         if (mapping) {
           const price = parseFloat(mapping.default_price) || 0;
-          const factor = parseFloat(mapping.default_conversion_factor) || parseFloat(ing.conversion_factor) || 1;
-          const unit = mapping.default_purchase_unit || ing.purchase_unit || 'Unit';
+          const factor = parseFloat(mapping.default_conversion_factor) || defaultFactor || 1;
+          const unit = mapping.default_purchase_unit || defaultPurchaseUnit;
           const costPerBase = factor > 0 ? price / factor : price;
 
           offerings.push({
@@ -59,7 +67,6 @@ const SupplierPriceComparison = ({ suppliers, ingredients, onEditSupplier }) => 
       });
 
       offerings.sort((a, b) => a.costPerBase - b.costPerBase);
-
       const lowestOffering = offerings[0] || null;
       const highestOffering = offerings[offerings.length - 1] || null;
       const priceDifference =
@@ -68,15 +75,21 @@ const SupplierPriceComparison = ({ suppliers, ingredients, onEditSupplier }) => 
           : 0;
 
       return {
-        ingredient: ing,
+        ingredient: { ...item, unit: baseUnit, purchase_unit: defaultPurchaseUnit, conversion_factor: defaultFactor, cost_per_purchase_unit: baselineCost, isProduct },
+        key: isProduct ? `prod:${item.id}` : `ing:${item.id}`,
         category,
         offerings,
         lowestOffering,
         highestOffering,
         priceDifference
       };
-    });
-  }, [suppliers, ingredients]);
+    };
+
+    return [
+      ...ingredients.map((ing) => normalizeRow(ing, false)),
+      ...products.map((prod) => normalizeRow(prod, true))
+    ];
+  }, [suppliers, ingredients, products]);
 
   const filteredData = useMemo(() => {
     return comparisonData.filter((row) => {
@@ -117,7 +130,7 @@ const SupplierPriceComparison = ({ suppliers, ingredients, onEditSupplier }) => 
             {stats.covered} / {stats.total}
           </div>
           <div className="text-xs font-semibold text-emerald-700 mt-1">
-            100% of raw materials mapped to verified suppliers
+            {stats.covered} items mapped to verified suppliers
           </div>
         </div>
 
@@ -183,7 +196,7 @@ const SupplierPriceComparison = ({ suppliers, ingredients, onEditSupplier }) => 
           <table className="w-full text-left border-collapse whitespace-nowrap">
             <thead>
               <tr className="bg-zinc-50 border-b border-zinc-200 text-[11px] font-bold text-zinc-500 uppercase tracking-wider">
-                <th className="px-5 py-3">Raw Material</th>
+                <th className="px-5 py-3">Catalog Item</th>
                 <th className="px-5 py-3">Category</th>
                 <th className="px-5 py-3">Standard Packaging</th>
                 <th className="px-5 py-3">Supplier Quotes & Pricing</th>
@@ -198,10 +211,17 @@ const SupplierPriceComparison = ({ suppliers, ingredients, onEditSupplier }) => 
                   </td>
                 </tr>
               ) : (
-                paginatedData.map(({ ingredient, category, offerings, priceDifference }) => (
-                  <tr key={ingredient.id} className="hover:bg-zinc-50/60 transition-colors">
+                paginatedData.map(({ key, ingredient, category, offerings, priceDifference }) => (
+                  <tr key={key || ingredient.id} className="hover:bg-zinc-50/60 transition-colors">
                     <td className="px-5 py-3.5">
-                      <div className="font-bold text-zinc-900">{ingredient.name}</div>
+                      <div className="flex items-center gap-2">
+                        {ingredient.isProduct && (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-zinc-200 text-zinc-800">
+                            Product
+                          </span>
+                        )}
+                        <span className="font-bold text-zinc-900">{ingredient.name}</span>
+                      </div>
                       <div className="text-xs text-zinc-500 font-medium">Base Unit: {ingredient.unit}</div>
                     </td>
 

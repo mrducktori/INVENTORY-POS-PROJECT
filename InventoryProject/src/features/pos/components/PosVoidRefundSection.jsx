@@ -22,7 +22,7 @@ const PosVoidRefundSection = () => {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('COMPLETED');
+  const [statusFilter, setStatusFilter] = useState('ALL');
   const [datePreset, setDatePreset] = useState('ALL');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -79,7 +79,7 @@ const PosVoidRefundSection = () => {
   const handleResetFilters = () => {
     setSearch('');
     setDebouncedSearch('');
-    setStatusFilter('COMPLETED');
+    setStatusFilter('ALL');
     setDatePreset('ALL');
     setStartDate('');
     setEndDate('');
@@ -122,7 +122,7 @@ const PosVoidRefundSection = () => {
   const totalPages = Math.max(1, Math.ceil(totalCount / SALES_PER_PAGE));
   const safePage = Math.min(salesPage, totalPages);
   const pagedSales = sales;
-  const hasActiveFilters = Boolean(search.trim() || startDate || endDate || statusFilter !== 'COMPLETED');
+  const hasActiveFilters = Boolean(search.trim() || startDate || endDate || statusFilter !== 'ALL');
 
   const selectedIsVoided = Boolean(
     selectedSale &&
@@ -246,10 +246,10 @@ const PosVoidRefundSection = () => {
                     }}
                     className="px-2.5 py-1.5 border border-gray-200 rounded-lg text-xs font-semibold bg-white text-gray-700 cursor-pointer"
                   >
+                    <option value="ALL">All</option>
                     <option value="COMPLETED">Completed Only</option>
                     <option value="VOIDED">Voided &amp; Refunded</option>
                     <option value="REFUNDED">Refunded Only</option>
-                    <option value="ALL">All</option>
                   </select>
                   <button
                     type="button"

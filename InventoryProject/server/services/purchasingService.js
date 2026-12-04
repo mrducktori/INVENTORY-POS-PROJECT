@@ -11,6 +11,59 @@ const PO_EXPIRIES_STORE_KEY = "po_item_expiries_store";
 const PO_SCHEDULE_TIMES_STORE_KEY = "po_schedule_times_store";
 let hasPoItemExpiryCols = null;
 
+const isMissingSupplierProductSchema = (err) => {
+  if (!err) return false;
+  const code = String(err.code || "");
+  const msg = String(err.message || "").toLowerCase();
+  if (code === "42P01" || code === "PGRST205" || code === "PGRST200") {
+    return msg.includes("supplier_products") || msg.includes("product");
+  }
+  return (code === "42703" || code === "PGRST204") && (msg.includes("product_id") || msg.includes("supplier_products"));
+};
+
+const schemaNotMigratedError = () =>
+  Object.assign(
+    new Error("Product supplier schema is not installed yet. Run docs/database/phase15_supplier_products.sql in Supabase first."),
+    { status: 400 }
+  );
+
+export const poLineName = (item) => item?.products?.name || item?.ingredients?.name || "Item";
+
+export const poLineIsPerishable = (item) => {
+  if (item?.product_id || item?.products) {
+    return Number(item?.products?.shelf_life_days) > 0;
+  }
+  return !(item?.ingredients?.is_perishable === false || item?.ingredients?.is_perishable === "false");
+};
+
+/** Keeps a stock-tracked product's estimated_cost synced with its cheapest supplier listing. */
+export const syncProductCostFromSuppliers = async (productId) => {
+  if (!productId) return;
+  try {
+    const { data: rows, error } = await supabase
+      .from("supplier_products")
+      .select("default_price, default_conversion_factor")
+      .eq("product_id", productId)
+      .gt("default_price", 0);
+    if (error) {
+      if (isMissingSupplierProductSchema(error)) return;
+      throw error;
+    }
+    const unitCosts = (rows || [])
+      .map((r) => {
+        const price = Number(r.default_price);
+        const factor = Number(r.default_conversion_factor) || 1;
+        return price > 0 && factor > 0 ? price / factor : 0;
+      })
+      .filter((c) => c > 0);
+    if (unitCosts.length === 0) return;
+    const minCost = Math.round(Math.min(...unitCosts) * 10000) / 10000;
+    await supabase.from("products").update({ estimated_cost: minCost }).eq("id", productId);
+  } catch (err) {
+    console.warn("[syncProductCostFromSuppliers]", err?.message || err);
+  }
+};
+
 export const normalizeExpectedTime = (raw) => {
   if (raw === undefined || raw === null) return null;
   const s = String(raw).trim();
@@ -161,9 +214,11 @@ export const getUnacknowledgedPriceUpdateLogs = async () => {
     const suppId = row.parsedDetails?.supplier_id ? String(row.parsedDetails.supplier_id) : null;
     if (!suppId) continue;
 
-    const ingId = row.parsedDetails?.ingredient_id ? String(row.parsedDetails.ingredient_id) : null;
-    if (ingId) {
-      const itemKey = `${suppId}_${ingId}`;
+    const itemId = row.parsedDetails?.product_id || row.parsedDetails?.ingredient_id
+      ? String(row.parsedDetails?.product_id || row.parsedDetails?.ingredient_id)
+      : null;
+    if (itemId) {
+      const itemKey = `${suppId}_${itemId}`;
       if (!lastReadItemAt[itemKey] || row.timestampMs > lastReadItemAt[itemKey]) {
         lastReadItemAt[itemKey] = row.timestampMs;
       }
@@ -190,8 +245,9 @@ export const getUnacknowledgedPriceUpdateLogs = async () => {
 
     const unreadFilter = (list) =>
       (Array.isArray(list) ? list : []).filter((ch) => {
-        if (!ch || !ch.ingredient_id) return false;
-        const itemReadAt = lastReadItemAt[`${suppId}_${String(ch.ingredient_id)}`] || 0;
+        const targetId = ch?.product_id || ch?.ingredient_id;
+        if (!ch || !targetId) return false;
+        const itemReadAt = lastReadItemAt[`${suppId}_${String(targetId)}`] || 0;
         return row.timestampMs > itemReadAt;
       });
 
@@ -225,9 +281,24 @@ export const getUnacknowledgedPriceUpdateLogs = async () => {
 };
 
 export const getSuppliers = async () => {
-  const { data, error } = await supabase
-    .from("suppliers")
-    .select(`
+  const fullSelect = `
+      *,
+      supplier_ingredients (
+        ingredient_id,
+        default_purchase_unit,
+        default_conversion_factor,
+        default_price,
+        ingredients ( name, unit )
+      ),
+      supplier_products (
+        product_id,
+        default_purchase_unit,
+        default_conversion_factor,
+        default_price,
+        products ( id, name, category, estimated_cost, track_stock, shelf_life_days )
+      )
+    `;
+  const legacySelect = `
       *,
       supplier_ingredients (
         ingredient_id,
@@ -236,8 +307,14 @@ export const getSuppliers = async () => {
         default_price,
         ingredients ( name, unit )
       )
-    `)
-    .order("name");
+    `;
+
+  let { data, error } = await supabase.from("suppliers").select(fullSelect).order("name");
+  if (error && isMissingSupplierProductSchema(error)) {
+    const fallback = await supabase.from("suppliers").select(legacySelect).order("name");
+    data = (fallback.data || []).map((s) => ({ ...s, supplier_products: [] }));
+    error = fallback.error;
+  }
 
   if (error) throw error;
   if (!data || data.length === 0) return [];
@@ -247,7 +324,10 @@ export const getSuppliers = async () => {
     const offeredIdsBySupplier = new Map(
       data.map((supp) => [
         String(supp.id),
-        new Set((supp.supplier_ingredients || []).map((si) => String(si.ingredient_id)))
+        new Set([
+          ...(supp.supplier_ingredients || []).map((si) => String(si.ingredient_id)),
+          ...(supp.supplier_products || []).map((sp) => String(sp.product_id))
+        ])
       ])
     );
 
@@ -274,7 +354,7 @@ export const getSuppliers = async () => {
       const offeredSet = offeredIdsBySupplier.get(String(suppId)) || new Set();
 
       for (const ch of log.price_changes || []) {
-        const key = String(ch.ingredient_id);
+        const key = String(ch.product_id || ch.ingredient_id);
         if (seen.has(key) || !offeredSet.has(key)) continue;
         seen.add(key);
         updatesBySupplier[suppId].items[key] = { ...ch, change_type: 'PRICE_UPDATED' };
@@ -283,7 +363,7 @@ export const getSuppliers = async () => {
       }
 
       for (const ch of log.added_items || []) {
-        const key = String(ch.ingredient_id);
+        const key = String(ch.product_id || ch.ingredient_id);
         if (seen.has(key) || !offeredSet.has(key)) continue;
         seen.add(key);
         updatesBySupplier[suppId].items[key] = {
@@ -296,7 +376,7 @@ export const getSuppliers = async () => {
       }
 
       for (const ch of log.removed_items || []) {
-        const key = String(ch.ingredient_id);
+        const key = String(ch.product_id || ch.ingredient_id);
         if (seen.has(key) || offeredSet.has(key)) continue;
         seen.add(key);
         updatesBySupplier[suppId].removed_items.push({
@@ -320,24 +400,29 @@ export const getSuppliers = async () => {
   }
 };
 
-// Builds supplier ingredient mappings with prices, units and conversion factors.
-const buildSupplierIngredientMappings = async (supplierId, ingredientItems, ingredientIds, existingPriceMap = new Map()) => {
-  if (Array.isArray(ingredientItems) && ingredientItems.length > 0) {
-    // A blank pack size must inherit the ingredient's own unit/factor, not 1 (1 means "1 gram per pack"
-    // and mis-sizes POs).
-    const missingIds = ingredientItems
-      .filter(i => (i.default_conversion_factor ?? i.conversion_factor ?? '') === '')
-      .map(i => i.ingredient_id);
-    const ingDefaults = new Map();
+// Builds validated supplier catalog rows (shared by supplier_ingredients and supplier_products).
+const buildSupplierCatalogMappings = async ({
+  supplierId,
+  items,
+  ids,
+  idKey,
+  sourceTable,
+  sourceSelect,
+  defaultPriceCol = 'cost_per_purchase_unit',
+  existingPriceMap = new Map()
+}) => {
+  if (Array.isArray(items) && items.length > 0) {
+    const missingIds = items
+      .filter((i) => (i.default_conversion_factor ?? i.conversion_factor ?? '') === '')
+      .map((i) => i[idKey]);
+    const defaultsById = new Map();
     if (missingIds.length > 0) {
-      const { data: defs } = await supabase
-        .from('ingredients')
-        .select('id, purchase_unit, conversion_factor')
-        .in('id', missingIds);
-      (defs || []).forEach(d => ingDefaults.set(String(d.id), d));
+      const { data: defs } = await supabase.from(sourceTable).select(sourceSelect).in('id', missingIds);
+      (defs || []).forEach((d) => defaultsById.set(String(d.id), d));
     }
-    return ingredientItems.map(item => {
-      const def = ingDefaults.get(String(item.ingredient_id));
+    return items.map((item) => {
+      const itemId = item[idKey];
+      const def = defaultsById.get(String(itemId));
       const rawFactor = item.default_conversion_factor ?? item.conversion_factor ?? def?.conversion_factor;
       const hasFactor = rawFactor !== undefined && rawFactor !== null && rawFactor !== '';
       const conversionFactor = hasFactor
@@ -350,9 +435,8 @@ const buildSupplierIngredientMappings = async (supplierId, ingredientItems, ingr
         : 1;
 
       let finalPrice;
-      if (existingPriceMap.has(item.ingredient_id)) {
-        // If the supplier already set an agreed price, keep it so admin edits do not overwrite it.
-        finalPrice = parseFloat(existingPriceMap.get(item.ingredient_id)) || 0;
+      if (existingPriceMap.has(itemId)) {
+        finalPrice = parseFloat(existingPriceMap.get(itemId)) || 0;
       } else {
         const rawPrice = item.default_price ?? item.price ?? item.unit_price;
         const hasPrice = rawPrice !== undefined && rawPrice !== null && rawPrice !== '';
@@ -367,7 +451,7 @@ const buildSupplierIngredientMappings = async (supplierId, ingredientItems, ingr
 
       return {
         supplier_id: supplierId,
-        ingredient_id: item.ingredient_id,
+        [idKey]: itemId,
         default_purchase_unit: item.default_purchase_unit || item.purchase_unit || def?.purchase_unit || 'Unit',
         default_conversion_factor: conversionFactor,
         default_price: finalPrice
@@ -375,31 +459,47 @@ const buildSupplierIngredientMappings = async (supplierId, ingredientItems, ingr
     });
   }
 
-  if (Array.isArray(ingredientIds) && ingredientIds.length > 0) {
-    const { data: defaultIngs } = await supabase
-      .from('ingredients')
-      .select('id, purchase_unit, conversion_factor, cost_per_purchase_unit')
-      .in('id', ingredientIds);
-
-    const defaultMap = {};
-    (defaultIngs || []).forEach(ing => {
-      defaultMap[ing.id] = ing;
-    });
-
-    return ingredientIds.map(id => {
-      const def = defaultMap[id] || {};
+  if (Array.isArray(ids) && ids.length > 0) {
+    const { data: defs } = await supabase.from(sourceTable).select(sourceSelect).in('id', ids);
+    const defMap = Object.fromEntries((defs || []).map((row) => [row.id, row]));
+    return ids.map((id) => {
+      const def = defMap[id] || {};
       return {
         supplier_id: supplierId,
-        ingredient_id: id,
+        [idKey]: id,
         default_purchase_unit: def.purchase_unit || 'Unit',
         default_conversion_factor: parseFloat(def.conversion_factor) || 1,
-        default_price: parseFloat(def.cost_per_purchase_unit) || 0
+        default_price: parseFloat(def[defaultPriceCol]) || 0
       };
     });
   }
 
   return [];
 };
+
+const buildSupplierIngredientMappings = (supplierId, ingredientItems, ingredientIds, existingPriceMap = new Map()) =>
+  buildSupplierCatalogMappings({
+    supplierId,
+    items: ingredientItems,
+    ids: ingredientIds,
+    idKey: 'ingredient_id',
+    sourceTable: 'ingredients',
+    sourceSelect: 'id, purchase_unit, conversion_factor, cost_per_purchase_unit',
+    defaultPriceCol: 'cost_per_purchase_unit',
+    existingPriceMap
+  });
+
+const buildSupplierProductMappings = (supplierId, productItems, productIds, existingPriceMap = new Map()) =>
+  buildSupplierCatalogMappings({
+    supplierId,
+    items: productItems,
+    ids: productIds,
+    idKey: 'product_id',
+    sourceTable: 'products',
+    sourceSelect: 'id, estimated_cost',
+    defaultPriceCol: 'estimated_cost',
+    existingPriceMap
+  });
 
 export const sanitizeSupplierDetails = (details = {}) => {
   const payload = { ...details };
@@ -456,10 +556,13 @@ export const sanitizeSupplierDetails = (details = {}) => {
 };
 
 export const createSupplier = async (supplierData) => {
-  const { ingredient_ids, ingredient_items, ...details } = supplierData;
+  const { ingredient_ids, ingredient_items, product_ids, product_items, ...details } = supplierData;
   const payload = sanitizeSupplierDetails(details);
-  const prebuiltMappings = await buildSupplierIngredientMappings(null, ingredient_items, ingredient_ids);
-  
+  const [prebuiltMappings, prebuiltProdMappings] = await Promise.all([
+    buildSupplierIngredientMappings(null, ingredient_items, ingredient_ids),
+    buildSupplierProductMappings(null, product_items, product_ids)
+  ]);
+
   let res = await supabase.from("suppliers").insert([payload]).select().single();
   if (res.error && res.error.message && res.error.message.includes('description')) {
     delete payload.description;
@@ -476,23 +579,50 @@ export const createSupplier = async (supplierData) => {
     if (mappingError) throw mappingError;
   }
 
+  const prodMappings = prebuiltProdMappings.map(m => ({ ...m, supplier_id: data.id }));
+  if (prodMappings.length > 0) {
+    const { error: prodMapErr } = await supabase
+      .from("supplier_products")
+      .insert(prodMappings);
+    if (prodMapErr) {
+      if (isMissingSupplierProductSchema(prodMapErr)) throw schemaNotMigratedError();
+      throw prodMapErr;
+    }
+  }
+
   return data;
 };
 
 export const updateSupplier = async (id, supplierData) => {
-  const { ingredient_ids, ingredient_items, ...details } = supplierData;
+  const { ingredient_ids, ingredient_items, product_ids, product_items, ...details } = supplierData;
   const payload = sanitizeSupplierDetails(details);
 
   // Keep existing supplier prices so admin edits do not overwrite prices set by the supplier.
-  const { data: existingSupplierItems } = await supabase
-    .from("supplier_ingredients")
-    .select("ingredient_id, default_price")
-    .eq("supplier_id", id);
+  const [{ data: existingSupplierItems }, prodExistingRes] = await Promise.all([
+    supabase
+      .from("supplier_ingredients")
+      .select("ingredient_id, default_price")
+      .eq("supplier_id", id),
+    supabase
+      .from("supplier_products")
+      .select("product_id, default_price")
+      .eq("supplier_id", id)
+  ]);
   const existingPriceMap = new Map((existingSupplierItems || []).map(r => [r.ingredient_id, r.default_price]));
+  const hasSupplierProductsTable = !prodExistingRes.error || !isMissingSupplierProductSchema(prodExistingRes.error);
+  const existingProductPriceMap = new Map(
+    (hasSupplierProductsTable ? prodExistingRes.data || [] : []).map(r => [r.product_id, r.default_price])
+  );
 
   // Validate and build new mappings before mutating the supplier or deleting old mappings
-  const mappings = await buildSupplierIngredientMappings(id, ingredient_items, ingredient_ids, existingPriceMap);
-  
+  const [mappings, prodMappings] = await Promise.all([
+    buildSupplierIngredientMappings(id, ingredient_items, ingredient_ids, existingPriceMap),
+    buildSupplierProductMappings(id, product_items, product_ids, existingProductPriceMap)
+  ]);
+  if (prodMappings.length > 0 && !hasSupplierProductsTable) {
+    throw schemaNotMigratedError();
+  }
+
   let res = await supabase.from("suppliers").update(payload).eq("id", id).select().single();
   if (res.error && res.error.message && res.error.message.includes('description')) {
     delete payload.description;
@@ -511,6 +641,21 @@ export const updateSupplier = async (id, supplierData) => {
       .from("supplier_ingredients")
       .insert(mappings);
     if (mappingError) throw mappingError;
+  }
+
+  if (hasSupplierProductsTable && (product_items !== undefined || product_ids !== undefined)) {
+    const { error: delProdErr } = await supabase
+      .from("supplier_products")
+      .delete()
+      .eq("supplier_id", id);
+    if (delProdErr) throw delProdErr;
+
+    if (prodMappings.length > 0) {
+      const { error: prodMapErr } = await supabase
+        .from("supplier_products")
+        .insert(prodMappings);
+      if (prodMapErr) throw prodMapErr;
+    }
   }
 
   return data;
@@ -550,9 +695,11 @@ export const deleteSupplier = async (id) => {
 
 // Schema capability flags are cached so failed fallback queries are not repeated on every request.
 let hasPoReceiptHistoryCol = true;
+let hasPoProductIdCol = true;
 
 const PO_AUDIT_ACTIONS = [
   'RAW_MATERIAL_STOCK_RECEIVED',
+  'PRODUCT_STOCK_RECEIVED',
   'SUPPLIER_PO_ITEM_RESPONSE',
   'SHOP_PO_PROPOSAL_RESPONSE',
   'PURCHASE_ORDER_CREATED',
@@ -594,25 +741,26 @@ const enrichPOsWithReceiptHistory = async (pos, preloadedLogs = null) => {
 
   try {
     const logs = preloadedLogs
-      ? preloadedLogs.filter(l => l.action === 'RAW_MATERIAL_STOCK_RECEIVED')
+      ? preloadedLogs.filter(l => l.action === 'RAW_MATERIAL_STOCK_RECEIVED' || l.action === 'PRODUCT_STOCK_RECEIVED')
       : (await supabase
           .from('audit_logs')
           .select('created_at, details')
-          .eq('action', 'RAW_MATERIAL_STOCK_RECEIVED')
+          .in('action', ['RAW_MATERIAL_STOCK_RECEIVED', 'PRODUCT_STOCK_RECEIVED'])
           .order('created_at', { ascending: true })).data;
 
     if (!logs || logs.length === 0) return pos;
 
-    const receiptMap = {}; // key: `${po_id}_${ingredient_id}` -> [ { date, quantity } ]
+    const receiptMap = {}; // key: `${po_id}_${item_id}` -> [ { date, quantity } ]
     for (const log of logs) {
       try {
         const d = typeof log.details === 'string' ? JSON.parse(log.details) : log.details;
-        if (d?.po_id && d?.ingredient_id) {
-          const key = `${d.po_id}_${d.ingredient_id}`;
+        const targetId = d?.product_id || d?.ingredient_id;
+        if (d?.po_id && targetId) {
+          const key = `${d.po_id}_${targetId}`;
           if (!receiptMap[key]) receiptMap[key] = [];
           receiptMap[key].push({
             date: log.created_at,
-            quantity: Number(d.purchase_qty || 1)
+            quantity: Number(d.purchase_qty || d.quantity_added || 1)
           });
         }
       } catch {
@@ -624,7 +772,8 @@ const enrichPOsWithReceiptHistory = async (pos, preloadedLogs = null) => {
     for (const po of pos) {
       if (po.purchase_order_items) {
         for (const item of po.purchase_order_items) {
-          const key = `${po.id}_${item.ingredient_id}`;
+          const targetId = item.product_id || item.ingredient_id;
+          const key = `${po.id}_${targetId}`;
           if (receiptMap[key] && receiptMap[key].length > 0) {
             item.receipt_history = receiptMap[key];
           }
@@ -830,6 +979,7 @@ const getPoSelectColumns = () => `
   purchase_order_items (
     id,
     ingredient_id,
+    ${hasPoProductIdCol ? 'product_id,' : ''}
     quantity,
     quantity_received,
     is_received,
@@ -838,6 +988,7 @@ const getPoSelectColumns = () => `
     purchase_unit,
     conversion_factor,
     ${hasPoReceiptHistoryCol ? 'receipt_history,' : ''}
+    ${hasPoProductIdCol ? 'products ( id, name, category, stock_quantity, track_stock, shelf_life_days ),' : ''}
     ingredients ( id, name, category, unit, is_perishable, default_shelf_life_days )
   )
 `;
@@ -850,6 +1001,20 @@ const enrichPOsWithIngredientPerishability = (pos = [], metaMap = {}, expiryMap 
       const storedExp = expiryMap?.[item.id];
       const resolvedExpiry = item.expiry_date || storedExp?.expiry_date || null;
       const resolvedBatch = item.batch_code || storedExp?.batch_code || null;
+      if (item?.products) {
+        const shelfDays = Number(item.products.shelf_life_days) > 0 ? Number(item.products.shelf_life_days) : null;
+        return {
+          ...item,
+          expiry_date: resolvedExpiry,
+          batch_code: resolvedBatch,
+          products: {
+            ...item.products,
+            is_perishable: Boolean(shelfDays),
+            default_shelf_life_days: shelfDays,
+            shelf_life_source: shelfDays ? 'ITEM' : 'NONE'
+          }
+        };
+      }
       if (!item?.ingredients) {
         return { ...item, expiry_date: resolvedExpiry, batch_code: resolvedBatch };
       }
@@ -889,15 +1054,24 @@ const fetchPurchaseOrders = async (supplierId = null) => {
 
   let { data, error } = poRes;
 
-  // Fallback if receipt_history column doesn't exist yet in the database
-  if (error && (error.code === '42703' || error.message?.includes('receipt_history'))) {
-    hasPoReceiptHistoryCol = false;
+  // Retry cleanly without optional columns that do not exist yet in Postgres.
+  for (let attempt = 0; attempt < 2 && error; attempt++) {
+    let retried = false;
+    const msg = String(error.message || "").toLowerCase();
+    if (hasPoReceiptHistoryCol && (error.code === '42703' || msg.includes('receipt_history'))) {
+      hasPoReceiptHistoryCol = false;
+      retried = true;
+    }
+    if (hasPoProductIdCol && isMissingSupplierProductSchema(error)) {
+      hasPoProductIdCol = false;
+      retried = true;
+    }
+    if (!retried) break;
     const fallback = await buildQuery();
-    if (fallback.error) throw fallback.error;
     data = fallback.data;
-  } else if (error) {
-    throw error;
+    error = fallback.error;
   }
+  if (error) throw error;
 
   const withReceipts = await enrichPOsWithReceiptHistory(data, auditLogs);
   const withProposals = await enrichPOsWithSupplierProposals(withReceipts, auditLogs);
@@ -925,20 +1099,41 @@ export const createPurchaseOrder = async (poData) => {
   if (supplierErr) throw supplierErr;
   if (!supplier) throw badRequest('Supplier not found.');
 
-  if (items.some((i) => !i?.ingredient_id)) throw badRequest('Every item needs an ingredient_id.');
-  const ingredientIds = [...new Set(items.map((i) => i.ingredient_id))];
-  const [ingRes, catalogRes] = await Promise.all([
-    supabase.from('ingredients').select('id').in('id', ingredientIds),
-    supabase.from('supplier_ingredients').select('ingredient_id, default_price')
-      .eq('supplier_id', supplier.id).in('ingredient_id', ingredientIds)
+  if (items.some((i) => (!i?.ingredient_id && !i?.product_id) || (i?.ingredient_id && i?.product_id))) {
+    throw badRequest('Every item must include either an ingredient_id or a product_id.');
+  }
+  const ingredientIds = [...new Set(items.filter((i) => i.ingredient_id).map((i) => i.ingredient_id))];
+  const productIds = [...new Set(items.filter((i) => i.product_id).map((i) => i.product_id))];
+
+  const [ingRes, ingCatRes, prodRes, prodCatRes] = await Promise.all([
+    ingredientIds.length > 0 ? supabase.from('ingredients').select('id').in('id', ingredientIds) : Promise.resolve({ data: [], error: null }),
+    ingredientIds.length > 0
+      ? supabase.from('supplier_ingredients').select('ingredient_id, default_price').eq('supplier_id', supplier.id).in('ingredient_id', ingredientIds)
+      : Promise.resolve({ data: [], error: null }),
+    productIds.length > 0 ? supabase.from('products').select('id, track_stock, is_archived').in('id', productIds) : Promise.resolve({ data: [], error: null }),
+    productIds.length > 0
+      ? supabase.from('supplier_products').select('product_id, default_price').eq('supplier_id', supplier.id).in('product_id', productIds)
+      : Promise.resolve({ data: [], error: null })
   ]);
   if (ingRes.error) throw ingRes.error;
-  if (catalogRes.error) throw catalogRes.error;
+  if (ingCatRes.error) throw ingCatRes.error;
+  if (prodRes.error) throw prodRes.error;
+  if (prodCatRes.error) {
+    if (isMissingSupplierProductSchema(prodCatRes.error)) throw schemaNotMigratedError();
+    throw prodCatRes.error;
+  }
+
   const knownIngredients = new Set((ingRes.data || []).map((r) => String(r.id)));
   if (ingredientIds.some((id) => !knownIngredients.has(String(id)))) {
     throw badRequest('One or more ingredients do not exist.');
   }
-  const catalogPrice = new Map((catalogRes.data || []).map((r) => [String(r.ingredient_id), r.default_price]));
+  const knownProducts = new Set((prodRes.data || []).filter((r) => r.track_stock && !r.is_archived).map((r) => String(r.id)));
+  if (productIds.some((id) => !knownProducts.has(String(id)))) {
+    throw badRequest('One or more stock-tracked products do not exist or are archived.');
+  }
+
+  const ingCatalogPrice = new Map((ingCatRes.data || []).map((r) => [String(r.ingredient_id), r.default_price]));
+  const prodCatalogPrice = new Map((prodCatRes.data || []).map((r) => [String(r.product_id), r.default_price]));
 
   const validatedItems = items.map((item) => {
     const quantity = validateNumberBound(item?.quantity, {
@@ -947,8 +1142,10 @@ export const createPurchaseOrder = async (poData) => {
       max: LIMITS.PO_QTY_MAX,
       allowZero: false
     });
-    // Catalog price wins over the client value when the supplier lists this ingredient.
-    const catalog = catalogPrice.get(String(item.ingredient_id));
+    // Catalog price wins over the client value when the supplier lists this item.
+    const catalog = item.product_id
+      ? prodCatalogPrice.get(String(item.product_id))
+      : ingCatalogPrice.get(String(item.ingredient_id));
     const unit_price = validateNumberBound(catalog ?? item?.unit_price, {
       label: 'Purchase order unit price',
       min: LIMITS.PURCHASE_COST_MIN,
@@ -1019,9 +1216,11 @@ export const createPurchaseOrder = async (poData) => {
 
   if (poError) throw poError;
 
+  const hasProductLines = validatedItems.some((i) => Boolean(i.product_id));
   const itemsToInsert = validatedItems.map(item => ({
     purchase_order_id: po.id,
-    ingredient_id: item.ingredient_id,
+    ingredient_id: item.ingredient_id || null,
+    ...(hasProductLines ? { product_id: item.product_id || null } : {}),
     quantity: item.quantity,
     unit_price: item.unit_price,
     subtotal: Math.round(item.quantity * item.unit_price * 100) / 100,
@@ -1183,7 +1382,9 @@ const updatePurchaseOrderStatusUnlocked = async (id, status = null, items_receiv
       if (!received) continue; // not on this PO, or nothing left to receive
 
       appliedReceipts.push({
-        ingredient_id: received.ingredient_id,
+        ingredient_id: received.ingredient_id || null,
+        product_id: received.product_id || null,
+        new_stock: received.new_stock ?? null,
         quantity_received_now: Number(received.quantity_received_now),
         conversion_factor: Number(received.conversion_factor),
         purchase_unit: item.purchase_unit || 'Unit',
@@ -1431,11 +1632,10 @@ export const validatePoExpiryDatesBeforeDelivery = async (poId) => {
   for (const item of po.purchase_order_items || []) {
     if (item.supplier_response?.status === "UNAVAILABLE") continue;
     if (item.is_received || Number(item.quantity_received || 0) >= Number(item.quantity || 0)) continue;
-    const isPerishable = !(item.ingredients?.is_perishable === false || item.ingredients?.is_perishable === "false");
-    if (!isPerishable) continue;
+    if (!poLineIsPerishable(item)) continue;
     const exp = item.expiry_date ? String(item.expiry_date).split("T")[0] : "";
     if (!exp || exp < todayManila) {
-      missing.push(item.ingredients?.name || "Unnamed item");
+      missing.push(poLineName(item));
     }
   }
 
@@ -1534,7 +1734,8 @@ export const respondToSupplierProposal = async (poId, itemId, decision, splitInt
           .from('purchase_order_items')
           .insert([{
             purchase_order_id: createdPO.id,
-            ingredient_id: targetItem.ingredient_id,
+            ingredient_id: targetItem.ingredient_id || null,
+            ...(targetItem.product_id ? { product_id: targetItem.product_id } : {}),
             quantity: targetItem.quantity,
             unit_price: targetItem.unit_price,
             subtotal: targetItem.subtotal,
@@ -1569,7 +1770,7 @@ export const respondToSupplierProposal = async (poId, itemId, decision, splitInt
         await logAudit('BACKORDER_PO_CREATED', userId, {
           parent_po_id: poId,
           backorder_po_id: createdPO.id,
-          ingredient_id: targetItem.ingredient_id
+          ...(targetItem.product_id ? { product_id: targetItem.product_id } : { ingredient_id: targetItem.ingredient_id })
         });
       }
     }
@@ -1623,8 +1824,51 @@ export const resolveSupplierIdForUser = async (user) => {
 
 export const getSupplierOwnCatalogForUser = async (user) => {
   const supplierId = await resolveSupplierIdForUser(user);
-  const [{ data, error }, { data: allIngs, error: ingErr }] = await Promise.all([
+  const fullSupplierQuery = () =>
     supabase
+      .from('suppliers')
+      .select(`
+        id,
+        name,
+        contact_person,
+        contact_number,
+        email,
+        address,
+        supplier_ingredients (
+          ingredient_id,
+          default_purchase_unit,
+          default_conversion_factor,
+          default_price,
+          ingredients ( id, name, brand, unit, category )
+        ),
+        supplier_products (
+          product_id,
+          default_purchase_unit,
+          default_conversion_factor,
+          default_price,
+          products ( id, name, category, estimated_cost, track_stock, shelf_life_days )
+        )
+      `)
+      .eq('id', supplierId)
+      .single();
+
+  let [supRes, ingRes, prodRes] = await Promise.all([
+    fullSupplierQuery(),
+    supabase
+      .from('ingredients')
+      .select('id, name, brand, unit, category, purchase_unit, conversion_factor')
+      .eq('is_archived', false)
+      .order('name'),
+    supabase
+      .from('products')
+      .select('id, name, category, estimated_cost, shelf_life_days, track_stock')
+      .eq('track_stock', true)
+      .eq('is_archived', false)
+      .order('name')
+  ]);
+
+  if (supRes.error && isMissingSupplierProductSchema(supRes.error)) {
+    const fallbackSup = await supabase
       .from('suppliers')
       .select(`
         id,
@@ -1642,22 +1886,22 @@ export const getSupplierOwnCatalogForUser = async (user) => {
         )
       `)
       .eq('id', supplierId)
-      .single(),
-    supabase
-      .from('ingredients')
-      .select('id, name, brand, unit, category, purchase_unit, conversion_factor')
-      .eq('is_archived', false)
-      .order('name')
-  ]);
+      .single();
+    supRes = { data: fallbackSup.data ? { ...fallbackSup.data, supplier_products: [] } : null, error: fallbackSup.error };
+  }
 
-  if (error) throw error;
-  if (ingErr) throw ingErr;
+  if (supRes.error) throw supRes.error;
+  if (ingRes.error) throw ingRes.error;
+  if (prodRes.error) throw prodRes.error;
 
-  const offeredIds = new Set((data?.supplier_ingredients || []).map((si) => String(si.ingredient_id)));
-  const available_ingredients = (allIngs || []).filter((ing) => !offeredIds.has(String(ing.id)));
+  const data = supRes.data;
+  const offeredIngIds = new Set((data?.supplier_ingredients || []).map((si) => String(si.ingredient_id)));
+  const available_ingredients = (ingRes.data || []).filter((ing) => !offeredIngIds.has(String(ing.id)));
+  const offeredProdIds = new Set((data?.supplier_products || []).map((sp) => String(sp.product_id)));
+  const available_products = (prodRes.data || []).filter((p) => !offeredProdIds.has(String(p.id)));
   const material_requests = (await getMaterialRequests().catch(() => []))
     .filter((r) => String(r.supplier_id) === String(supplierId));
-  return { ...data, available_ingredients, material_requests };
+  return { ...data, available_ingredients, available_products, material_requests };
 };
 
 const sameText = (a, b) => String(a || '').trim().replace(/\s+/g, ' ').toLowerCase() === String(b || '').trim().replace(/\s+/g, ' ').toLowerCase();
@@ -1699,7 +1943,7 @@ const insertIngredientRow = async (f, lowStockAlert = 0) => {
 
 export const addSupplierCatalogItemForUser = async (user, body = {}) => {
   const supplierId = await resolveSupplierIdForUser(user);
-  const { ingredient_id, default_price, default_purchase_unit, default_conversion_factor, new_ingredient } = body || {};
+  const { ingredient_id, product_id, default_price, default_purchase_unit, default_conversion_factor, new_ingredient } = body || {};
 
   const price = validateNumberBound(default_price ?? 0, {
     label: 'Catalog item price',
@@ -1713,6 +1957,72 @@ export const addSupplierCatalogItemForUser = async (user, body = {}) => {
     .eq('id', supplierId)
     .single();
   if (supErr || !supplierInfo) throw httpErr(404, 'Supplier profile not found.');
+
+  // Add an existing stock-tracked finished product to the supplier's catalog.
+  if (product_id) {
+    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (!UUID_RE.test(String(product_id))) throw httpErr(400, 'Invalid product_id format.');
+    const { data: targetProduct, error: prodErr } = await supabase
+      .from('products')
+      .select('id, name, category, estimated_cost, shelf_life_days, track_stock, is_archived')
+      .eq('id', product_id)
+      .single();
+    if (prodErr || !targetProduct || targetProduct.is_archived || !targetProduct.track_stock) {
+      throw httpErr(404, 'Selected stock-tracked product was not found or is archived.');
+    }
+
+    const { data: existingProdRow, error: exProdErr } = await supabase
+      .from('supplier_products')
+      .select('product_id')
+      .match({ supplier_id: supplierId, product_id: targetProduct.id })
+      .maybeSingle();
+    if (exProdErr) {
+      if (isMissingSupplierProductSchema(exProdErr)) throw schemaNotMigratedError();
+      throw exProdErr;
+    }
+    if (existingProdRow) throw httpErr(409, `"${targetProduct.name}" is already in your catalog.`);
+
+    const cleanPurchaseUnit = validatePurchaseUnit(default_purchase_unit || 'Piece');
+    const rawConv = Number(default_conversion_factor);
+    const convFactor = Number.isFinite(rawConv) && rawConv > 0 ? rawConv : 1;
+
+    const { data: insertedProd, error: insProdErr } = await supabase
+      .from('supplier_products')
+      .insert([{
+        supplier_id: supplierId,
+        product_id: targetProduct.id,
+        default_purchase_unit: cleanPurchaseUnit,
+        default_conversion_factor: convFactor,
+        default_price: price
+      }])
+      .select(`
+        product_id,
+        default_purchase_unit,
+        default_conversion_factor,
+        default_price,
+        products ( id, name, category, estimated_cost, track_stock, shelf_life_days )
+      `)
+      .single();
+    if (insProdErr) throw insProdErr;
+
+    await syncProductCostFromSuppliers(targetProduct.id);
+
+    return {
+      item: insertedProd,
+      supplier_id: supplierId,
+      supplier_name: supplierInfo.name || 'Supplier',
+      is_new_material: false,
+      added_item: {
+        product_id: targetProduct.id,
+        ingredient_name: targetProduct.name,
+        item_type: 'PRODUCT',
+        new_price: price,
+        new_unit: cleanPurchaseUnit,
+        is_new_material: false,
+        updated_at: new Date().toISOString()
+      }
+    };
+  }
 
   // A brand-new raw material is only a request: the shop approves it before it enters the inventory.
   if (!ingredient_id && new_ingredient && typeof new_ingredient === 'object') {
@@ -1920,44 +2230,78 @@ export const cancelMaterialRequestForUser = async (user, requestId) => {
   });
 };
 
-export const removeSupplierCatalogItemForUser = async (user, ingredientId) => {
+export const removeSupplierCatalogItemForUser = async (user, itemId, { itemType } = {}) => {
   const supplierId = await resolveSupplierIdForUser(user);
-  if (!ingredientId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(ingredientId))) {
-    const err = new Error('Valid ingredientId is required.');
+  if (!itemId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(itemId))) {
+    const err = new Error('Valid catalog item ID is required.');
     err.status = 400;
     throw err;
   }
 
-  const [{ data: existing, error: exErr }, { data: supplierInfo }] = await Promise.all([
-    supabase
-      .from('supplier_ingredients')
-      .select('ingredient_id, default_price, default_purchase_unit, ingredients ( id, name )')
-      .match({ supplier_id: supplierId, ingredient_id: ingredientId })
-      .maybeSingle(),
+  const [{ data: existingIng, error: exErr }, prodLookupRes, { data: supplierInfo }] = await Promise.all([
+    itemType === 'product'
+      ? Promise.resolve({ data: null, error: null })
+      : supabase
+          .from('supplier_ingredients')
+          .select('ingredient_id, default_price, default_purchase_unit, ingredients ( id, name )')
+          .match({ supplier_id: supplierId, ingredient_id: itemId })
+          .maybeSingle(),
+    itemType === 'ingredient'
+      ? Promise.resolve({ data: null, error: null })
+      : supabase
+          .from('supplier_products')
+          .select('product_id, default_price, default_purchase_unit, products ( id, name )')
+          .match({ supplier_id: supplierId, product_id: itemId })
+          .maybeSingle(),
     supabase.from('suppliers').select('name').eq('id', supplierId).single()
   ]);
   if (exErr) throw exErr;
-  if (!existing) {
+  if (prodLookupRes.error && !isMissingSupplierProductSchema(prodLookupRes.error)) throw prodLookupRes.error;
+
+  const existingProd = prodLookupRes.data || null;
+  if (!existingIng && !existingProd) {
     const err = new Error('Item not found in your catalog.');
     err.status = 404;
     throw err;
   }
 
+  if (existingProd && (!existingIng || itemType === 'product')) {
+    const { error: delProdErr } = await supabase
+      .from('supplier_products')
+      .delete()
+      .match({ supplier_id: supplierId, product_id: itemId });
+    if (delProdErr) throw delProdErr;
+    await syncProductCostFromSuppliers(itemId);
+
+    return {
+      supplier_id: supplierId,
+      supplier_name: supplierInfo?.name || 'Supplier',
+      removed_item: {
+        product_id: itemId,
+        ingredient_name: existingProd.products?.name || 'Product',
+        item_type: 'PRODUCT',
+        old_price: parseFloat(existingProd.default_price) || 0,
+        old_unit: existingProd.default_purchase_unit || 'Unit',
+        updated_at: new Date().toISOString()
+      }
+    };
+  }
+
   const { error: delErr } = await supabase
     .from('supplier_ingredients')
     .delete()
-    .match({ supplier_id: supplierId, ingredient_id: ingredientId });
+    .match({ supplier_id: supplierId, ingredient_id: itemId });
   if (delErr) throw delErr;
-  await syncIngredientCostFromSuppliers(ingredientId);
+  await syncIngredientCostFromSuppliers(itemId);
 
   return {
     supplier_id: supplierId,
     supplier_name: supplierInfo?.name || 'Supplier',
     removed_item: {
-      ingredient_id: ingredientId,
-      ingredient_name: existing.ingredients?.name || 'Raw Material',
-      old_price: parseFloat(existing.default_price) || 0,
-      old_unit: existing.default_purchase_unit || 'Unit',
+      ingredient_id: itemId,
+      ingredient_name: existingIng.ingredients?.name || 'Raw Material',
+      old_price: parseFloat(existingIng.default_price) || 0,
+      old_unit: existingIng.default_purchase_unit || 'Unit',
       updated_at: new Date().toISOString()
     }
   };

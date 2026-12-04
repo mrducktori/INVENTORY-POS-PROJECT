@@ -446,33 +446,91 @@ export const getProductReorderPlan = async () => {
     throw first.error;
   };
 
-  const [overview, productsRes] = await Promise.all([
+  const [overview, productsRes, supProdRes, openPoRes] = await Promise.all([
     getForecastOverview({ horizon: 14 }).catch((err) => {
       console.warn("[product-reorder] forecast unavailable, using manual thresholds:", err.message);
       return { products: [] };
     }),
-    fetchTrackedProducts()
+    fetchTrackedProducts(),
+    // Fail-soft if phase15_supplier_products.sql has not been applied yet.
+    supabase
+      .from("supplier_products")
+      .select("product_id, supplier_id, default_price, default_purchase_unit, default_conversion_factor, suppliers(id, name, description, lead_time_days)")
+      .then((r) => r, () => ({ error: true })),
+    supabase
+      .from("purchase_order_items")
+      .select("product_id, quantity, quantity_received, conversion_factor, purchase_orders!inner(id, status, expected_date, suppliers(name))")
+      .not("product_id", "is", null)
+      .not("purchase_orders.status", "in", "(Received,Cancelled,Declined,DECLINED)")
+      .then((r) => r, () => ({ error: true }))
   ]);
   if (productsRes.error) throw productsRes.error;
+
+  const suppliersByProduct = new Map();
+  const minLeadByProduct = new Map();
+  if (!supProdRes?.error) {
+    for (const row of supProdRes.data || []) {
+      const sup = row.suppliers;
+      if (!sup || String(sup.description || "").startsWith("[ARCHIVED]")) continue;
+      const days = Number(sup.lead_time_days);
+      const lead = Number.isFinite(days) ? days : DEFAULT_LEAD_TIME_DAYS;
+      minLeadByProduct.set(row.product_id, Math.min(minLeadByProduct.get(row.product_id) ?? Infinity, lead));
+      if (!suppliersByProduct.has(row.product_id)) suppliersByProduct.set(row.product_id, []);
+      suppliersByProduct.get(row.product_id).push({
+        supplier_id: row.supplier_id,
+        supplier_name: sup.name,
+        lead_time_days: lead,
+        default_price: Number(row.default_price) || 0,
+        default_purchase_unit: row.default_purchase_unit || "Piece",
+        default_conversion_factor: Number(row.default_conversion_factor) || 1
+      });
+    }
+    for (const list of suppliersByProduct.values()) {
+      list.sort((a, b) => a.lead_time_days - b.lead_time_days || a.default_price - b.default_price);
+    }
+  }
+
+  const todayManila = getManilaDateOnly();
+  const onOrderByProduct = new Map();
+  if (!openPoRes?.error) {
+    for (const line of openPoRes.data || []) {
+      const po = line.purchase_orders;
+      const remaining = Math.max(0, (Number(line.quantity) || 0) - (Number(line.quantity_received) || 0)) * (Number(line.conversion_factor) || 1);
+      if (!po || !line.product_id || !(remaining > 0)) continue;
+      const expected = po.expected_date ? String(po.expected_date).slice(0, 10) : null;
+      if (!onOrderByProduct.has(line.product_id)) onOrderByProduct.set(line.product_id, []);
+      onOrderByProduct.get(line.product_id).push({
+        id: po.id,
+        supplier: po.suppliers?.name || null,
+        remaining_qty: Math.round(remaining * 1000) / 1000,
+        expected_date: expected,
+        status: po.status,
+        overdue: Boolean(expected && expected < todayManila)
+      });
+    }
+  }
 
   const dailyById = new Map(overview.products.map((p) => [p.product_id, p.next7 / 7]));
   return (productsRes.data || []).map((p) => {
     const stock = Number(p.stock_quantity) || 0;
     const floor = Number(p.low_stock_threshold) || 0;
     const daily = dailyById.get(p.id) || 0;
-    const reorderPoint = Math.ceil(daily * (PRODUCT_LEAD_DAYS + SAFETY_DAYS));
+    const availableSuppliers = suppliersByProduct.get(p.id) || [];
+    const lead = minLeadByProduct.get(p.id) ?? PRODUCT_LEAD_DAYS;
+    const reorderPoint = Math.ceil(daily * (lead + SAFETY_DAYS));
     let alert = null;
     if (stock <= 0) alert = "OUT_OF_STOCK";
     else if (daily > 0 && stock <= reorderPoint) alert = "REORDER_NOW";
     else if (floor > 0 && stock <= floor) alert = "BELOW_MANUAL_THRESHOLD"; // owner's own floor always counts
-    // Perishable product: it cannot all be sold before it spoils, so cap what to make and flag the excess.
-    // shortcut: products have no batch dates, so this assumes all stock is as old as the shelf life allows
-    // (worst case); track per-batch dates if exact waste figures are ever needed.
+    // Perishable product: it cannot all be sold before it spoils, so cap what to make/order and flag the excess.
     const shelf = Number(p.shelf_life_days) > 0 ? Number(p.shelf_life_days) : null;
     const sellable = shelf && daily > 0 ? Math.floor(daily * shelf) : null;
     const wasteRisk = sellable != null && stock > sellable ? Math.ceil(stock - sellable) : 0;
-    let makeQty = daily > 0 ? Math.max(0, Math.ceil(daily * (PRODUCT_LEAD_DAYS + SAFETY_DAYS + ORDER_COVER_DAYS) - stock)) : 0;
+    const openPos = onOrderByProduct.get(p.id) || [];
+    const onOrderQty = Math.round(openPos.reduce((s, o) => s + o.remaining_qty, 0) * 1000) / 1000;
+    let makeQty = daily > 0 ? Math.max(0, Math.ceil(daily * (lead + SAFETY_DAYS + ORDER_COVER_DAYS) - stock)) : 0;
     if (sellable != null) makeQty = Math.min(makeQty, Math.max(0, sellable - stock));
+    if (onOrderQty > 0) makeQty = Math.max(0, makeQty - Math.ceil(onOrderQty));
     return {
       product_id: p.id,
       name: p.name,
@@ -482,9 +540,15 @@ export const getProductReorderPlan = async () => {
       stock,
       daily_usage: Math.round(daily * 10) / 10,
       days_of_cover: daily > 0 ? Math.round((stock / daily) * 10) / 10 : null,
+      lead_time_days: lead,
+      available_suppliers: availableSuppliers,
+      on_order_qty: onOrderQty,
+      open_po_count: openPos.length,
+      open_pos: openPos,
       reorder_point: reorderPoint,
       low_stock_threshold: floor,
       suggested_make_qty: makeQty,
+      suggested_order_qty: makeQty,
       alert
     };
   });

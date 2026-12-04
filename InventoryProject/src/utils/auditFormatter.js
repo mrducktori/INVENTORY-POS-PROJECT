@@ -360,8 +360,11 @@ export const formatAuditDescription = (action, rawDetails) => {
       return `Restored product "${d.name}" to active menu.`;
     case 'PRODUCT_DELETED':
       return `Permanently deleted product "${d.name}".`;
-    case 'PRODUCT_STOCK_RECEIVED':
-      return `Received ${d.quantity_added} unit(s) of "${d.name}" (New stock: ${d.new_stock}).`;
+    case 'PRODUCT_STOCK_RECEIVED': {
+      const packInfo = d.purchase_qty && d.purchase_unit ? ` (${d.purchase_qty} ${d.purchase_unit})` : '';
+      const poRef = d.po_id ? ` via PO #${shortCode(d.po_id)}` : '';
+      return `Received ${d.quantity_added} unit(s)${packInfo} of "${d.name}"${poRef} (New stock: ${d.new_stock}).`;
+    }
     case 'RAW_MATERIAL_CREATED':
       return `Added raw material "${d.name}" (${d.unit}).`;
     case 'RAW_MATERIAL_UPDATED':

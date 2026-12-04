@@ -178,8 +178,9 @@ export async function rejectMaterialRequest(id, reason) {
   });
 }
 
-export async function removeSupplierCatalogItem(ingredientId) {
-  return apiCall(`/purchasing/my-catalog/items/${encodeURIComponent(ingredientId)}`, {
+export async function removeSupplierCatalogItem(itemId, itemType = null) {
+  const qs = itemType ? `?type=${encodeURIComponent(itemType)}` : "";
+  return apiCall(`/purchasing/my-catalog/items/${encodeURIComponent(itemId)}${qs}`, {
     method: "DELETE"
   });
 }
@@ -191,9 +192,14 @@ export async function getSupplierPriceUpdates() {
   });
 }
 
-export async function acknowledgeSupplierPriceUpdates(supplierId, ingredientId = null) {
+export async function acknowledgeSupplierPriceUpdates(supplierId, itemId = null, itemType = null) {
+  const payload = !itemId
+    ? {}
+    : itemType === "product"
+      ? { product_id: itemId }
+      : { ingredient_id: itemId };
   return apiCall(`/purchasing/suppliers/${supplierId}/acknowledge-prices`, {
     method: "POST",
-    body: JSON.stringify(ingredientId ? { ingredient_id: ingredientId } : {})
+    body: JSON.stringify(payload)
   });
 }
