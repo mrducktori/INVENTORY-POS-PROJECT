@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { INPUT_LIMITS, validateAmountInput } from '../../../../utils/validationUtils';
 import { useEscapeGuard } from '../../../../components/shared/useEscapeGuard';
 import UnsavedNotice from '../../../../components/shared/UnsavedNotice';
+import SearchableIngredientSelect from '../../../../components/shared/SearchableIngredientSelect';
 
 const CATEGORIES = ['All', 'Coffee & Tea', 'Dairy', 'Syrups & Powders', 'Packaging', 'Stocked Products'];
 
@@ -122,13 +123,19 @@ const SupplierFormModal = ({
     });
   }, [catalogEntries, formData.items, selectedCat, searchQuery]);
 
-  // Unassigned master inventory items available to add explicitly.
+  // Unassigned master inventory items available to add explicitly (raw materials first, then stocked products).
   const availableToAdd = useMemo(() => {
     return catalogEntries
       .filter((entry) => !formData.items[entry.key]?.selected)
-      .filter((entry) => selectedCat === 'All' || entry.category === selectedCat)
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }, [catalogEntries, formData.items, selectedCat]);
+      .map((entry) => ({
+        ...entry,
+        id: entry.key
+      }))
+      .sort((a, b) => {
+        if (a.itemType !== b.itemType) return a.itemType === 'product' ? 1 : -1;
+        return a.name.localeCompare(b.name);
+      });
+  }, [catalogEntries, formData.items]);
 
   const handleAddOfferedItem = (entryKey = itemToAddId) => {
     const entry = catalogEntries.find((i) => i.key === entryKey);
@@ -422,22 +429,18 @@ const SupplierFormModal = ({
               </div>
 
               <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center p-3 bg-zinc-50 border border-zinc-200 rounded-xl">
-                <select
+                <SearchableIngredientSelect
+                  ingredients={availableToAdd}
                   value={itemToAddId}
-                  onChange={(e) => setItemToAddId(e.target.value)}
-                  className="flex-1 px-3 py-2 border border-zinc-300 rounded-lg text-xs font-semibold bg-white text-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900"
-                >
-                  <option value="">
-                    {availableToAdd.length === 0
-                      ? 'All inventory items in this filter are already in catalog'
-                      : `Select an item from inventory to add (${availableToAdd.length} available)...`}
-                  </option>
-                  {availableToAdd.map((entry) => (
-                    <option key={entry.key} value={entry.key}>
-                      {entry.itemType === 'product' ? '[Product] ' : ''}{entry.name} ({entry.unit}) — {entry.category}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => setItemToAddId(val)}
+                  placeholder={
+                    availableToAdd.length === 0
+                      ? 'All inventory items are already in catalog'
+                      : `Search or select item to add (${availableToAdd.length} available)...`
+                  }
+                  disabled={availableToAdd.length === 0}
+                  className="flex-1"
+                />
                 <button
                   type="button"
                   disabled={!itemToAddId}

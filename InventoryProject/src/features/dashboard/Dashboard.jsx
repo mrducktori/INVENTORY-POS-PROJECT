@@ -234,7 +234,16 @@ const Dashboard = () => {
       case 'ManageProducts':    return <ManageProducts subTab={effectiveSubTab} onSubTabChange={handleSubTabChange} />;
 
       case 'RawMaterialTracker': return <RawMaterialTracker subTab={effectiveSubTab} onSubTabChange={handleSubTabChange} />;
-      case 'ProductStockTracker': return <ProductStockTracker />;
+      case 'ProductStockTracker': return (
+        <ProductStockTracker
+          onOpenForecast={isAuthorized('Forecasting') ? () => {
+            try {
+              localStorage.setItem('coftea_forecasting_tab', 'product_stock');
+            } catch { /* ignore storage errors */ }
+            handleTabChange('Forecasting');
+          } : undefined}
+        />
+      );
       case 'ManageRawMaterials': return <ManageRawMaterials />;
       case 'StockReceived':     return <StockReceived />;
 

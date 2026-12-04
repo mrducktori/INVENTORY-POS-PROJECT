@@ -12,6 +12,7 @@ router.use(requireRole("Owner", "Admin", "Staff", "Custom"));
 const readIngredients = requirePermission("RawMaterialTracker", "ManageRawMaterials", "ManageProducts", "StockReceived", "ManageSuppliers", "PurchaseOrders", "ReportWastage", "LowStockAlerts", "Forecasting", "Dashboard", "Reports");
 const readAlerts = requirePermission("LowStockAlerts", "RawMaterialTracker", "Dashboard", "Reports");
 const readPlans = requirePermission("Forecasting", "PurchaseOrders", "Dashboard");
+const readProductPlans = requirePermission("Forecasting", "PurchaseOrders", "Dashboard", "ProductStockTracker");
 const readBatches = requirePermission("RawMaterialTracker", "LowStockAlerts", "StockReceived");
 
 router.get("/ingredients", readIngredients, inventoryController.getIngredients);
@@ -23,7 +24,7 @@ router.post("/ingredients/:id/receive", requireFeature("StockReceived"), require
 router.get("/low-stock-alerts", readAlerts, inventoryController.getLowStockAlerts);
 router.get("/alerts", readAlerts, inventoryController.getLowStockAlerts);
 router.get("/reorder-plan", readPlans, inventoryController.getReorderPlan);
-router.get("/product-reorder-plan", readPlans, inventoryController.getProductReorderPlan);
+router.get("/product-reorder-plan", readProductPlans, inventoryController.getProductReorderPlan);
 router.put("/ingredients/:id/archive", requireFeature("ManageRawMaterials"), requirePermission("ManageRawMaterials"), inventoryController.archiveIngredient);
 router.put("/ingredients/:id/restore", requireFeature("ManageRawMaterials"), requirePermission("ManageRawMaterials"), inventoryController.restoreIngredient);
 

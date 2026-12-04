@@ -5,6 +5,7 @@ import {
   PROD_PAGE_SIZE,
 } from './hooks/useDemandForecasting';
 import IngredientRestockTab from './components/IngredientRestockTab';
+import ProductRestockTab from './components/ProductRestockTab';
 import MenuDemandTab from './components/MenuDemandTab';
 import ProductForecastModal from './components/ProductForecastModal';
 import ForecastGuideModal from './components/ForecastGuideModal';
@@ -24,6 +25,15 @@ const DemandForecasting = ({ onOrderToPO = null }) => {
     categories, filteredIngredients, paginatedIngredients,
     fetchIngredientForecast, handleToggleSelectAll, handleToggleItemSelect,
     handleClearSelection, handleResetIngredientFilters, handleOrderAllCritical, handleOpenSingleItemPO, handleOpenBatchPO, handleOrderProductPO,
+    productStockData, loadingProductStock, prodStockStatusFilter, setProdStockStatusFilter,
+    prodStockSearch, setProdStockSearch, prodStockCategory, setProdStockCategory,
+    productStockCategories, filteredProductStock, paginatedProductStock,
+    selectedProductStockIds, selectableProductStock, selectedProductStockPoCount,
+    prodStockPage, setProdStockPage, prodStockSortField, prodStockSortDirection, handleProdStockSort,
+    fetchProductStockPlan, handleToggleSelectAllProductStock, handleToggleProductStockSelect,
+    handleClearProductStockSelection, handleResetProductStockFilters,
+    handleOrderAllCriticalProducts, handleOpenSingleProductStockPO, handleOpenBatchProductStockPO,
+    handleOpenProductDetailById,
     loadingProducts, productSearch, setProductSearch,
     productCategory, setProductCategory, prodPage, setProdPage,
     prodSortField, prodSortDirection, handleProdSort,
@@ -78,11 +88,11 @@ const DemandForecasting = ({ onOrderToPO = null }) => {
             </button>
           </div>
           <p className="text-sm text-zinc-500 mt-1 mb-0">
-            See what to buy for your ingredients and how much of each menu item you will probably sell.
+            See what to buy for ingredients and stocked products, and how much of each menu item you will probably sell.
           </p>
         </div>
 
-        <div className="inline-flex p-1 bg-zinc-100 rounded-xl border border-zinc-200/80 self-start sm:self-auto">
+        <div className="inline-flex flex-wrap p-1 bg-zinc-100 rounded-xl border border-zinc-200/80 self-start sm:self-auto">
           <button
             type="button"
             onClick={() => handleTabSwitch('ingredients')}
@@ -96,6 +106,22 @@ const DemandForecasting = ({ onOrderToPO = null }) => {
             {ingredientData.summary.criticalCount > 0 && (
               <span className="px-1.5 py-0.5 rounded-full text-[11px] font-bold bg-red-100 text-red-700">
                 {ingredientData.summary.criticalCount}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => handleTabSwitch('product_stock')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
+              activeTab === 'product_stock'
+                ? 'bg-white text-zinc-900 shadow-xs'
+                : 'text-zinc-600 hover:text-zinc-900'
+            }`}
+          >
+            <span>Product Stock</span>
+            {productStockData.summary.criticalCount > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full text-[11px] font-bold bg-red-100 text-red-700">
+                {productStockData.summary.criticalCount}
               </span>
             )}
           </button>
@@ -145,6 +171,41 @@ const DemandForecasting = ({ onOrderToPO = null }) => {
           onOpenSingleItemPO={handleOpenSingleItemPO}
           onOpenGuide={() => setInfoModalOpen(true)}
           onRefresh={fetchIngredientForecast}
+        />
+      )}
+
+      {activeTab === 'product_stock' && (
+        <ProductRestockTab
+          productStockData={productStockData}
+          loadingProductStock={loadingProductStock}
+          prodStockSearch={prodStockSearch}
+          setProdStockSearch={setProdStockSearch}
+          prodStockCategory={prodStockCategory}
+          setProdStockCategory={setProdStockCategory}
+          productStockCategories={productStockCategories}
+          prodStockStatusFilter={prodStockStatusFilter}
+          setProdStockStatusFilter={setProdStockStatusFilter}
+          filteredProductStock={filteredProductStock}
+          paginatedProductStock={paginatedProductStock}
+          selectedProductStockIds={selectedProductStockIds}
+          selectableProductStock={selectableProductStock}
+          selectedProductStockPoCount={selectedProductStockPoCount}
+          prodStockPage={prodStockPage}
+          setProdStockPage={setProdStockPage}
+          pageSize={ING_PAGE_SIZE}
+          prodStockSortField={prodStockSortField}
+          prodStockSortDirection={prodStockSortDirection}
+          onProdStockSort={handleProdStockSort}
+          onToggleSelectAll={handleToggleSelectAllProductStock}
+          onToggleItemSelect={handleToggleProductStockSelect}
+          onClearSelection={handleClearProductStockSelection}
+          onResetFilters={handleResetProductStockFilters}
+          onOpenBatchPO={handleOpenBatchProductStockPO}
+          onOrderAllCritical={handleOrderAllCriticalProducts}
+          onOpenSingleItemPO={handleOpenSingleProductStockPO}
+          onOpenForecastDetail={handleOpenProductDetailById}
+          onOpenGuide={() => setInfoModalOpen(true)}
+          onRefresh={fetchProductStockPlan}
         />
       )}
 

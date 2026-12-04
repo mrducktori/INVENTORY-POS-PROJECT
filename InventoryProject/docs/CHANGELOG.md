@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Supplier Catalog Picker Fix & Product Stock Forecasting View - 2026-12-04]
+- **Searchable, Categorized Catalog Picker (`SearchableIngredientSelect.jsx`, `SupplierFormModal.jsx`, `SupplierCatalogSection.jsx`)**:
+  - Replaced the overflowing native `<select>` in `SupplierFormModal.jsx` with the portaled `SearchableIngredientSelect` component so adding raw materials and stocked products never overlaps the modal header.
+  - Added a dedicated `Stocked Products` filter chip and clean `Product` pill badge inside `SearchableIngredientSelect` (`itemType === 'product'`), grouped stocked products after raw materials in the catalog picker instead of interleaving them alphabetically, and removed literal `[Product]` suffix strings in `SupplierCatalogSection.jsx`.
+- **Dedicated Product Stock Forecasting & Restock Tracking (`ProductRestockTab.jsx`, `DemandForecasting.jsx`, `useDemandForecasting.js`, `ProductStockTracker.jsx`, `Dashboard.jsx`)**:
+  - Added a **`Product Stock`** restock tab in **Demand Forecasting** (alongside `Ingredient Restock` and `Menu Sales Forecast`) with KPI summary cards, category/status filters, 7-day forecast, daily sales average, days of cover, spoilage risk, supplier info, single/batch PO creation (`Order in Purchase Orders`), and lazy chart modal support (`See charts`).
+  - Extended `getProductReorderPlan` (`forecastService.js`) with `forecast_next7` and permitted `ProductStockTracker` on `GET /api/inventory/product-reorder-plan` (`server/routes/inventory.js`).
+  - Added live 7-day forecast, days-of-cover, shelf-life/spoilage risk, supplier/restock columns, and an `Open Forecast & Restock` button directly inside **Direct Product Stock** (`ProductStockTracker.jsx`).
+
 ## [POS Void/Refund Default Filter Set to All - 2026-12-04]
 - **Default Status Filter (`PosVoidRefundSection.jsx`)**:
   - Changed the default `statusFilter`, filter reset target, and `hasActiveFilters` baseline in `PosVoidRefundSection.jsx` from `'COMPLETED'` to `'ALL'`, and moved `All` to the top of the status `<select>` options so completed, voided, and refunded transactions are shown immediately on load.

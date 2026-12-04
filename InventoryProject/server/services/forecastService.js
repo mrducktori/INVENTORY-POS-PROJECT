@@ -510,11 +510,12 @@ export const getProductReorderPlan = async () => {
     }
   }
 
-  const dailyById = new Map(overview.products.map((p) => [p.product_id, p.next7 / 7]));
+  const next7ById = new Map(overview.products.map((p) => [p.product_id, Number(p.next7) || 0]));
   return (productsRes.data || []).map((p) => {
     const stock = Number(p.stock_quantity) || 0;
     const floor = Number(p.low_stock_threshold) || 0;
-    const daily = dailyById.get(p.id) || 0;
+    const next7 = next7ById.get(p.id) || 0;
+    const daily = next7 / 7;
     const availableSuppliers = suppliersByProduct.get(p.id) || [];
     const lead = minLeadByProduct.get(p.id) ?? PRODUCT_LEAD_DAYS;
     const reorderPoint = Math.ceil(daily * (lead + SAFETY_DAYS));
@@ -535,12 +536,15 @@ export const getProductReorderPlan = async () => {
       product_id: p.id,
       name: p.name,
       category: p.category,
+      unit: "pcs",
       shelf_life_days: shelf,
       waste_risk_qty: wasteRisk,
       stock,
+      forecast_next7: Math.round(next7 * 10) / 10,
       daily_usage: Math.round(daily * 10) / 10,
       days_of_cover: daily > 0 ? Math.round((stock / daily) * 10) / 10 : null,
       lead_time_days: lead,
+      safety_days: SAFETY_DAYS,
       available_suppliers: availableSuppliers,
       on_order_qty: onOrderQty,
       open_po_count: openPos.length,

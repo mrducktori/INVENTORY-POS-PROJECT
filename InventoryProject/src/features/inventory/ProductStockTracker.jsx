@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { formatNum } from '../../utils/productUtils';
 import { getAllProducts } from '../../api/productsApi';
+import { getProductReorderPlan } from '../../api/inventoryApi';
 import { TableSkeleton } from '../../components/shared/SkeletonLoader';
 import Pagination from '../../components/shared/Pagination';
 
@@ -40,8 +41,9 @@ const STATUS_GROUPS = [
   }
 ];
 
-const ProductStockTracker = () => {
+const ProductStockTracker = ({ onOpenForecast = null }) => {
   const [products, setProducts] = useState([]);
+  const [reorderPlans, setReorderPlans] = useState([]);
   const [loading, setLoading] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [stockFilter, setStockFilter] = useState('ALL');
@@ -59,15 +61,24 @@ const ProductStockTracker = () => {
   const fetchProducts = async () => {
     try {
       setLoading(true);
-      const data = await getAllProducts();
+      const [data, plans] = await Promise.all([
+        getAllProducts(),
+        getProductReorderPlan().catch(() => [])
+      ]);
       // Only show products that have direct stock tracking enabled and are not archived
       setProducts((data || []).filter(p => p.track_stock && !p.is_archived));
+      setReorderPlans(Array.isArray(plans) ? plans : []);
     } catch (err) {
       console.error('Error loading products:', err);
     } finally {
       setLoading(false);
     }
   };
+
+  const planById = useMemo(
+    () => new Map(reorderPlans.map((r) => [r.product_id, r])),
+    [reorderPlans]
+  );
 
   const getStockStatus = (current, threshold) => {
     const qty = Number(current) || 0;
@@ -144,15 +155,26 @@ const ProductStockTracker = () => {
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4">
         <div>
           <h1 className="m-0 text-xl md:text-2xl font-bold text-gray-900 tracking-tight">Product Stock Tracker</h1>
-          <p className="m-0 mt-1 text-sm text-gray-500 font-medium">Real-time stock levels for pastries, bottled drinks, and other direct-track items.</p>
+          <p className="m-0 mt-1 text-sm text-gray-500 font-medium">Real-time stock levels, sales forecasts, and restock coverage for direct-track products.</p>
         </div>
-        <button 
-          className="px-5 py-2.5 bg-white border border-gray-300 text-gray-700 rounded-lg text-sm font-bold uppercase tracking-wider hover:bg-gray-50 transition-colors shadow-sm disabled:bg-gray-100 disabled:text-gray-400"
-          onClick={fetchProducts} 
-          disabled={loading}
-        >
-          {loading ? 'Refreshing...' : 'Refresh'}
-        </button>
+        <div className="flex items-center gap-2.5 flex-wrap">
+          {typeof onOpenForecast === 'function' && (
+            <button
+              type="button"
+              onClick={onOpenForecast}
+              className="px-4 py-2.5 bg-gray-900 hover:bg-black text-white rounded-lg text-xs font-bold uppercase tracking-wider transition-colors shadow-sm cursor-pointer"
+            >
+              Open Forecast &amp; Restock
+            </button>
+          )}
+          <button 
+            className="px-5 py-2.5 bg-white border border-gray-300 text-gray-700 rounded-lg text-xs font-bold uppercase tracking-wider hover:bg-gray-50 transition-colors shadow-sm disabled:bg-gray-100 disabled:text-gray-400 cursor-pointer"
+            onClick={fetchProducts} 
+            disabled={loading}
+          >
+            {loading ? 'Refreshing...' : 'Refresh'}
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
@@ -200,7 +222,7 @@ const ProductStockTracker = () => {
         <div className="p-0">
           {loading ? (
             <div className="p-4 md:p-6">
-              <TableSkeleton rows={8} cols={6} />
+              <TableSkeleton rows={8} cols={9} />
             </div>
           ) : groupedProducts.length > 0 ? (
             <div className="fade-in overflow-x-auto">
@@ -211,6 +233,9 @@ const ProductStockTracker = () => {
                     <th className="px-6 py-3 text-xs font-bold text-gray-500 uppercase tracking-wider">Category</th>
                     <th className="px-6 py-3 text-xs font-bold text-gray-500 uppercase tracking-wider text-right">Stock Qty</th>
                     <th className="px-6 py-3 text-xs font-bold text-gray-500 uppercase tracking-wider text-right">Alert at</th>
+                    <th className="px-6 py-3 text-xs font-bold text-gray-500 uppercase tracking-wider text-right">7d Forecast</th>
+                    <th className="px-6 py-3 text-xs font-bold text-gray-500 uppercase tracking-wider text-right">Days Cover</th>
+                    <th className="px-6 py-3 text-xs font-bold text-gray-500 uppercase tracking-wider">Supplier &amp; Restock</th>
                     <th className="px-6 py-3 text-xs font-bold text-gray-500 uppercase tracking-wider">Stock Level</th>
                     <th className="px-6 py-3 text-xs font-bold text-gray-500 uppercase tracking-wider">Status</th>
                   </tr>
@@ -219,7 +244,7 @@ const ProductStockTracker = () => {
                   {groupedProducts.map(group => (
                     <React.Fragment key={group.id}>
                       <tr className={`${group.headerBg} border-y`}>
-                        <td colSpan={6} className="px-6 py-2.5">
+                        <td colSpan={9} className="px-6 py-2.5">
                           <div className="flex items-center justify-between">
                             <div className="flex items-center gap-2">
                               {group.icon}
@@ -236,6 +261,10 @@ const ProductStockTracker = () => {
                       {group.items.map(p => {
                         const status = group.id;
                         const pct = getStockPercent(p.stock_quantity, p.low_stock_threshold);
+                        const plan = planById.get(p.id);
+                        const sup = (plan?.available_suppliers || [])[0] || null;
+                        const daily = Number(plan?.daily_usage) || 0;
+                        const next7 = Number(plan?.forecast_next7) || 0;
 
                         return (
                           <tr key={p.id} className="hover:bg-gray-50/50 transition-colors group">
@@ -243,6 +272,54 @@ const ProductStockTracker = () => {
                             <td className="px-6 py-4"><span className="text-xs text-gray-500 font-medium bg-gray-100 px-2 py-1 rounded">{p.category}</span></td>
                             <td className="px-6 py-4 text-sm font-extrabold text-gray-900 text-right">{formatNum(p.stock_quantity)} pcs</td>
                             <td className="px-6 py-4 text-sm font-medium text-gray-500 text-right">{formatNum(p.low_stock_threshold)} pcs</td>
+                            <td className="px-6 py-4 text-right">
+                              {daily > 0 ? (
+                                <div>
+                                  <div className="text-sm font-bold text-gray-900 tabular-nums">~{Math.round(next7)} pcs</div>
+                                  <div className="text-[11px] text-gray-500">{formatNum(daily)}/day avg</div>
+                                </div>
+                              ) : (
+                                <span className="text-xs text-gray-400">No recent sales</span>
+                              )}
+                            </td>
+                            <td className="px-6 py-4 text-right">
+                              {plan?.days_of_cover != null ? (
+                                <div>
+                                  <div className={`text-sm font-bold tabular-nums ${
+                                    plan.alert === 'OUT_OF_STOCK' || plan.alert === 'REORDER_NOW' ? 'text-red-700' : 'text-gray-900'
+                                  }`}>
+                                    {formatNum(plan.days_of_cover)} days
+                                  </div>
+                                  {plan.shelf_life_days && (
+                                    <div className="text-[11px] text-gray-400">Keeps {plan.shelf_life_days}d</div>
+                                  )}
+                                  {plan.waste_risk_qty > 0 && (
+                                    <div className="text-[11px] font-bold text-amber-700">May spoil: ~{formatNum(plan.waste_risk_qty)}</div>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="text-xs text-gray-400">—</span>
+                              )}
+                            </td>
+                            <td className="px-6 py-4">
+                              <div className="text-xs">
+                                {sup ? (
+                                  <div className="font-semibold text-gray-900">{sup.supplier_name} <span className="text-gray-400 font-normal">({sup.lead_time_days}d)</span></div>
+                                ) : (
+                                  <div className="text-gray-400">In-house / No supplier</div>
+                                )}
+                                {plan?.suggested_order_qty > 0 ? (
+                                  <div className="text-[11px] font-bold text-gray-700">
+                                    Suggested: {sup ? `Order ~${formatNum(plan.suggested_order_qty)}` : `Make ~${formatNum(plan.suggested_make_qty)}`} pcs
+                                  </div>
+                                ) : null}
+                                {plan?.on_order_qty > 0 && (
+                                  <div className="text-[11px] font-bold text-sky-700">
+                                    On order: {formatNum(plan.on_order_qty)} pcs
+                                  </div>
+                                )}
+                              </div>
+                            </td>
                             <td className="px-6 py-4">
                               <div className="flex items-center gap-3">
                                 <div className="w-24 h-2 bg-gray-200 rounded-full overflow-hidden">

@@ -138,11 +138,15 @@ export default function SupplierCatalogSection({ onDirtyChange }) {
       id: `prod:${p.id}`,
       rawId: p.id,
       itemType: 'product',
+      category: 'Stocked Products',
       unit: 'pcs',
       purchase_unit: String(p.category || '').toUpperCase() === 'BREWED' ? 'Bottle' : 'Piece',
-      name: `${p.name} [Product]`
+      name: p.name
     }));
-    return [...ings, ...prods].sort((a, b) => a.name.localeCompare(b.name));
+    return [
+      ...ings.sort((a, b) => a.name.localeCompare(b.name)),
+      ...prods.sort((a, b) => a.name.localeCompare(b.name))
+    ];
   }, [catalog]);
 
   // Close matches from the store catalog while typing a new product (never the full list).

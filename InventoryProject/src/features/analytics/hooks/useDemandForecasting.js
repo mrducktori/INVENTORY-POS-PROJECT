@@ -19,11 +19,11 @@ const hasSupplier = (item) => (item.available_suppliers || []).length > 0 && !is
 const getInitialTab = () => {
   if (typeof window !== 'undefined' && window.location.hash.includes('/')) {
     const sub = window.location.hash.split('/')[1];
-    if (sub === 'ingredients' || sub === 'products') return sub;
+    if (sub === 'ingredients' || sub === 'product_stock' || sub === 'products') return sub;
   }
   try {
     const saved = localStorage.getItem('coftea_forecasting_tab');
-    if (saved === 'ingredients' || saved === 'products') return saved;
+    if (saved === 'ingredients' || saved === 'product_stock' || saved === 'products') return saved;
   } catch {
     /* ignore storage/history errors */
   }
@@ -81,6 +81,16 @@ export const useDemandForecasting = ({ onOrderToPO = null } = {}) => {
   const [ingSortField, setIngSortField] = useState('days_of_cover');
   const [ingSortDirection, setIngSortDirection] = useState('asc'); // lowest cover first
 
+  const [productReorderPlan, setProductReorderPlan] = useState([]);
+  const [loadingProductStock, setLoadingProductStock] = useState(true);
+  const [prodStockStatusFilter, setProdStockStatusFilter] = useState('ALL');
+  const [prodStockSearch, setProdStockSearch] = useState('');
+  const [prodStockCategory, setProdStockCategory] = useState('ALL');
+  const [selectedProductStockIds, setSelectedProductStockIds] = useState([]);
+  const [prodStockPage, setProdStockPage] = useState(1);
+  const [prodStockSortField, setProdStockSortField] = useState('days_of_cover');
+  const [prodStockSortDirection, setProdStockSortDirection] = useState('asc');
+
   const [forecast, setForecast] = useState(null); // full /analytics/forecast response
   const [longRange, setLongRange] = useState(false); // false = 7-day view, true = 56-day view (less accurate)
   const [loadingProducts, setLoadingProducts] = useState(false);
@@ -106,6 +116,15 @@ export const useDemandForecasting = ({ onOrderToPO = null } = {}) => {
     } else {
       setProdSortField(field);
       setProdSortDirection(field === 'name' ? 'asc' : 'desc');
+    }
+  };
+
+  const handleProdStockSort = (field) => {
+    if (prodStockSortField === field) {
+      setProdStockSortDirection((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setProdStockSortField(field);
+      setProdStockSortDirection(field === 'days_of_cover' || field === 'name' || field === 'stock' ? 'asc' : 'desc');
     }
   };
 
@@ -138,6 +157,18 @@ export const useDemandForecasting = ({ onOrderToPO = null } = {}) => {
     }
   }, [showToast]);
 
+  const fetchProductStockPlan = useCallback(async () => {
+    try {
+      setLoadingProductStock(true);
+      const res = await getProductReorderPlan();
+      setProductReorderPlan(Array.isArray(res) ? res : []);
+    } catch (err) {
+      console.error('Failed to fetch product reorder plan:', err);
+    } finally {
+      setLoadingProductStock(false);
+    }
+  }, []);
+
   const fetchProductForecasts = useCallback(async () => {
     try {
       setLoadingProducts(true);
@@ -145,11 +176,19 @@ export const useDemandForecasting = ({ onOrderToPO = null } = {}) => {
         getForecast(longRange ? LONG_HORIZON : 14),
         getProductReorderPlan().catch(() => []), // stock cover is a bonus: the forecast still shows without it
       ]);
-      const stockById = new Map((Array.isArray(plan) ? plan : []).map((p) => [p.product_id, p]));
-      setForecast({ ...fc, products: (fc.products || []).map((p) => ({ ...p, stockPlan: stockById.get(p.product_id) || null })) });
+      const safePlan = Array.isArray(plan) ? plan : [];
+      if (safePlan.length > 0) setProductReorderPlan(safePlan);
+      const stockById = new Map(safePlan.map((p) => [p.product_id, p]));
+      const merged = {
+        ...fc,
+        products: (fc.products || []).map((p) => ({ ...p, stockPlan: stockById.get(p.product_id) || null })),
+      };
+      setForecast(merged);
+      return merged;
     } catch (err) {
       console.error('Failed to fetch product forecasts:', err);
       showToast('error', 'Failed to load product demand forecast.');
+      return null;
     } finally {
       setLoadingProducts(false);
     }
@@ -165,7 +204,7 @@ export const useDemandForecasting = ({ onOrderToPO = null } = {}) => {
     try {
       setRefreshing(true);
       await refreshForecast();
-      await Promise.all([fetchProductForecasts(), fetchIngredientForecast()]);
+      await Promise.all([fetchProductForecasts(), fetchIngredientForecast(), fetchProductStockPlan()]);
       showToast('success', 'Forecast updated.');
     } catch (err) {
       showToast('error', err.message || 'Could not refresh the forecast.');
@@ -178,7 +217,8 @@ export const useDemandForecasting = ({ onOrderToPO = null } = {}) => {
 
   useEffect(() => {
     fetchIngredientForecast();
-  }, [fetchIngredientForecast]);
+    fetchProductStockPlan();
+  }, [fetchIngredientForecast, fetchProductStockPlan]);
 
   useEffect(() => {
     if (activeTab === 'products' && fetchedModeRef.current !== longRange) {
@@ -243,6 +283,67 @@ export const useDemandForecasting = ({ onOrderToPO = null } = {}) => {
     const start = (ingPage - 1) * ING_PAGE_SIZE;
     return sortedIngredients.slice(start, start + ING_PAGE_SIZE);
   }, [sortedIngredients, ingPage]);
+
+  const productStockData = useMemo(() => {
+    const count = (fn) => productReorderPlan.filter(fn).length;
+    return {
+      items: productReorderPlan,
+      summary: {
+        criticalCount: count((i) => NEEDS_ORDER_ALERTS.includes(i.alert)),
+        orderableCriticalCount: count(
+          (i) => NEEDS_ORDER_ALERTS.includes(i.alert) && Number(i.suggested_order_qty) > 0 && (i.available_suppliers || []).length > 0
+        ),
+        outOfStockCount: count((i) => i.alert === 'OUT_OF_STOCK'),
+        lowStockCount: count((i) => i.alert === 'BELOW_MANUAL_THRESHOLD'),
+        healthyCount: count((i) => !i.alert),
+        expiringCount: count((i) => Number(i.waste_risk_qty) > 0),
+      },
+    };
+  }, [productReorderPlan]);
+
+  const productStockCategories = useMemo(() => {
+    const set = new Set();
+    productReorderPlan.forEach((p) => {
+      if (p.category) set.add(p.category);
+    });
+    return Array.from(set).sort();
+  }, [productReorderPlan]);
+
+  const filteredProductStock = useMemo(() => {
+    return productReorderPlan.filter((item) => {
+      if (prodStockStatusFilter === 'ORDER' && !NEEDS_ORDER_ALERTS.includes(item.alert)) return false;
+      if (prodStockStatusFilter === 'WATCH' && item.alert !== 'BELOW_MANUAL_THRESHOLD') return false;
+      if (prodStockStatusFilter === 'OK' && item.alert) return false;
+      if (prodStockStatusFilter === 'EXPIRING' && !(Number(item.waste_risk_qty) > 0)) return false;
+      if (prodStockCategory !== 'ALL' && item.category !== prodStockCategory) return false;
+      if (prodStockSearch.trim()) {
+        const q = prodStockSearch.toLowerCase();
+        if (!item.name?.toLowerCase().includes(q) && !item.category?.toLowerCase().includes(q)) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [productReorderPlan, prodStockStatusFilter, prodStockCategory, prodStockSearch]);
+
+  useEffect(() => {
+    setProdStockPage(1);
+  }, [prodStockStatusFilter, prodStockCategory, prodStockSearch, prodStockSortField, prodStockSortDirection]);
+
+  const sortedProductStock = useMemo(
+    () => [...filteredProductStock].sort(compareBy(prodStockSortField, prodStockSortDirection, getSortVal)),
+    [filteredProductStock, prodStockSortField, prodStockSortDirection]
+  );
+
+  const paginatedProductStock = useMemo(() => {
+    const start = (prodStockPage - 1) * ING_PAGE_SIZE;
+    return sortedProductStock.slice(start, start + ING_PAGE_SIZE);
+  }, [sortedProductStock, prodStockPage]);
+
+  const selectableProductStock = useMemo(
+    () => filteredProductStock.filter((item) => (item.available_suppliers || []).length > 0),
+    [filteredProductStock]
+  );
 
   const productForecasts = useMemo(() => forecast?.products || [], [forecast]);
 
@@ -336,31 +437,73 @@ export const useDemandForecasting = ({ onOrderToPO = null } = {}) => {
     setSelectedCategory('ALL');
   };
 
-  const buildPoItem = (item, sup) => {
-    const buy = suggestedPurchase(item, sup);
+  const selectedProductStockItems = useMemo(
+    () => productReorderPlan.filter((i) => selectedProductStockIds.includes(i.product_id) && (i.available_suppliers || []).length > 0),
+    [productReorderPlan, selectedProductStockIds]
+  );
+
+  const selectedProductStockPoCount = useMemo(
+    () => new Set(selectedProductStockItems.map((i) => String(getChosenSupplier(i).supplier_id))).size,
+    [selectedProductStockItems, getChosenSupplier]
+  );
+
+  const handleToggleSelectAllProductStock = () => {
+    const allSelected =
+      selectableProductStock.length > 0 &&
+      selectableProductStock.every((i) => selectedProductStockIds.includes(i.product_id));
+    setSelectedProductStockIds(allSelected ? [] : selectableProductStock.map((i) => i.product_id));
+  };
+
+  const handleToggleProductStockSelect = (id) => {
+    setSelectedProductStockIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const handleClearProductStockSelection = () => {
+    setSelectedProductStockIds([]);
+  };
+
+  const handleResetProductStockFilters = () => {
+    setProdStockStatusFilter('ALL');
+    setProdStockSearch('');
+    setProdStockCategory('ALL');
+  };
+
+  const buildPoItem = (item, sup, { isProduct = false, qtyOverride = null } = {}) => {
+    const baseItem = isProduct ? { ...item, unit: 'pcs' } : item;
+    const buy = suggestedPurchase(baseItem, sup);
+    const quantity = qtyOverride != null ? qtyOverride : (buy.qty > 0 ? buy.qty : 1);
     return {
-      ingredient_id: item.id,
+      ...(isProduct ? { product_id: item.product_id } : { ingredient_id: item.id }),
       name: item.name,
-      quantity: buy.qty > 0 ? buy.qty : 1,
+      quantity,
       unit_price: Number(sup.default_price) > 0 ? Number(sup.default_price) : 0,
-      purchase_unit: buy.unit,
-      conversion_factor: buy.conversionFactor,
+      purchase_unit: buy.unit || (isProduct ? 'Piece' : 'Unit'),
+      conversion_factor: buy.conversionFactor || 1,
     };
   };
 
   // Redirect selected restock items into the Purchase Orders module as a supplier-grouped queue.
-  const redirectToPurchaseOrders = (items) => {
+  const queuePurchaseOrders = (items, { isProduct = false, allowManualFallback = false } = {}) => {
     const groups = new Map();
     const unsized = [];
-    items.filter(hasSupplier).forEach((item) => {
+    const eligible = isProduct
+      ? items.filter((item) => (item.available_suppliers || []).length > 0)
+      : items.filter(hasSupplier);
+
+    eligible.forEach((item) => {
       const sup = getChosenSupplier(item);
       if (!sup) return;
-      const buy = suggestedPurchase(item, sup);
+      const buy = suggestedPurchase(isProduct ? { ...item, unit: 'pcs' } : item, sup);
       if (buy.needsSetup) {
         unsized.push(item.name);
         return;
       }
-      if (buy.qty <= 0) return;
+      const fallbackQty = Math.max(1, Number(item.low_stock_threshold) || 5);
+      const qty = buy.qty > 0 ? buy.qty : (allowManualFallback ? fallbackQty : 0);
+      if (qty <= 0) return;
+
       const key = String(sup.supplier_id);
       if (!groups.has(key)) {
         groups.set(key, {
@@ -370,7 +513,7 @@ export const useDemandForecasting = ({ onOrderToPO = null } = {}) => {
           items: [],
         });
       }
-      groups.get(key).items.push(buildPoItem(item, sup));
+      groups.get(key).items.push(buildPoItem(item, sup, { isProduct, qtyOverride: qty }));
     });
     if (unsized.length > 0) {
       showToast('error', `Skipped ${unsized.join(', ')}: set the supplier's pack size first.`);
@@ -383,7 +526,8 @@ export const useDemandForecasting = ({ onOrderToPO = null } = {}) => {
     }
     const queue = [...groups.values()];
     if (typeof onOrderToPO === 'function') {
-      setSelectedIngredientIds([]);
+      if (isProduct) setSelectedProductStockIds([]);
+      else setSelectedIngredientIds([]);
       onOrderToPO(queue);
     } else {
       showToast('error', 'Purchase Orders redirect is not available.');
@@ -391,41 +535,43 @@ export const useDemandForecasting = ({ onOrderToPO = null } = {}) => {
   };
 
   const handleOrderAllCritical = () =>
-    redirectToPurchaseOrders(
+    queuePurchaseOrders(
       reorderPlan.filter((item) => NEEDS_ORDER_ALERTS.includes(item.alert) && Number(item.suggested_order_qty) > 0)
     );
 
-  const handleOpenSingleItemPO = (item) => redirectToPurchaseOrders([item]);
+  const handleOpenSingleItemPO = (item) => queuePurchaseOrders([item]);
 
-  const handleOpenBatchPO = () => redirectToPurchaseOrders(selectedItems);
+  const handleOpenBatchPO = () => queuePurchaseOrders(selectedItems);
+
+  const handleOrderAllCriticalProducts = () =>
+    queuePurchaseOrders(
+      productReorderPlan.filter((item) => NEEDS_ORDER_ALERTS.includes(item.alert) && Number(item.suggested_order_qty) > 0),
+      { isProduct: true }
+    );
+
+  const handleOpenSingleProductStockPO = (item) =>
+    queuePurchaseOrders([item], { isProduct: true, allowManualFallback: true });
+
+  const handleOpenBatchProductStockPO = () =>
+    queuePurchaseOrders(selectedProductStockItems, { isProduct: true, allowManualFallback: true });
 
   const handleOrderProductPO = (productForecast) => {
-    const plan = productForecast?.stockPlan;
-    const sup = (plan?.available_suppliers || [])[0];
-    if (!plan || !sup) return;
-    const buy = suggestedPurchase({ ...plan, unit: 'pcs' }, sup);
-    if (buy.needsSetup) {
-      showToast('error', `Skipped ${productForecast.name}: set the supplier's pack size first.`);
+    if (!productForecast?.stockPlan) return;
+    queuePurchaseOrders([productForecast.stockPlan], { isProduct: true, allowManualFallback: true });
+  };
+
+  const handleOpenProductDetailById = async (productId) => {
+    const existing = (forecast?.products || []).find((p) => p.product_id === productId);
+    if (existing) {
+      setDetailProduct(existing);
       return;
     }
-    const qty = buy.qty > 0 ? buy.qty : Math.max(1, Number(plan.low_stock_threshold) || 1);
-    const queue = [{
-      supplier_id: sup.supplier_id,
-      supplier_name: sup.supplier_name || 'Supplier',
-      lead_time_days: Number(sup.lead_time_days) || 3,
-      items: [{
-        product_id: productForecast.product_id,
-        name: productForecast.name,
-        quantity: qty,
-        unit_price: Number(sup.default_price) > 0 ? Number(sup.default_price) : 0,
-        purchase_unit: buy.unit || 'Piece',
-        conversion_factor: buy.conversionFactor || 1,
-      }]
-    }];
-    if (typeof onOrderToPO === 'function') {
-      onOrderToPO(queue);
+    const loaded = await fetchProductForecasts();
+    const match = (loaded?.products || []).find((p) => p.product_id === productId);
+    if (match) {
+      setDetailProduct(match);
     } else {
-      showToast('error', 'Purchase Orders redirect is not available.');
+      showToast('error', 'No detailed sales forecast history is available for this item yet.');
     }
   };
 
@@ -467,6 +613,34 @@ export const useDemandForecasting = ({ onOrderToPO = null } = {}) => {
     handleOpenSingleItemPO,
     handleOpenBatchPO,
     handleOrderProductPO,
+    productStockData,
+    loadingProductStock,
+    prodStockStatusFilter,
+    setProdStockStatusFilter,
+    prodStockSearch,
+    setProdStockSearch,
+    prodStockCategory,
+    setProdStockCategory,
+    productStockCategories,
+    filteredProductStock,
+    paginatedProductStock,
+    selectedProductStockIds,
+    selectableProductStock,
+    selectedProductStockPoCount,
+    prodStockPage,
+    setProdStockPage,
+    prodStockSortField,
+    prodStockSortDirection,
+    handleProdStockSort,
+    fetchProductStockPlan,
+    handleToggleSelectAllProductStock,
+    handleToggleProductStockSelect,
+    handleClearProductStockSelection,
+    handleResetProductStockFilters,
+    handleOrderAllCriticalProducts,
+    handleOpenSingleProductStockPO,
+    handleOpenBatchProductStockPO,
+    handleOpenProductDetailById,
     productForecasts,
     loadingProducts,
     productSearch,

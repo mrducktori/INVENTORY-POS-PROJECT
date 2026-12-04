@@ -32,8 +32,9 @@ const SearchableIngredientSelect = ({
     return ingredients.find(ing => String(ing.id) === String(value));
   }, [ingredients, value]);
 
-  // Guess a category chip from the ingredient name and unit.
+  // Guess a category chip from itemType, name, and unit.
   const categorizeIngredient = (ing) => {
+    if (ing?.itemType === 'product') return 'PRODUCTS';
     const name = (ing?.name || '').toUpperCase();
     const unit = (ing?.unit || '').toUpperCase();
 
@@ -55,6 +56,11 @@ const SearchableIngredientSelect = ({
     return 'OTHER';
   };
 
+  const hasProducts = useMemo(
+    () => ingredients.some((ing) => ing?.itemType === 'product'),
+    [ingredients]
+  );
+
   const filteredIngredients = useMemo(() => {
     return ingredients.filter(ing => {
       if (filterExcludedIds.length > 0 && filterExcludedIds.includes(ing.id)) {
@@ -70,7 +76,8 @@ const SearchableIngredientSelect = ({
       const term = searchTerm.toLowerCase().trim();
       const name = (ing.name || '').toLowerCase();
       const unit = (ing.unit || '').toLowerCase();
-      return name.includes(term) || unit.includes(term);
+      const category = (ing.category || '').toLowerCase();
+      return name.includes(term) || unit.includes(term) || category.includes(term);
     });
   }, [ingredients, filterExcludedIds, activeCategory, searchTerm]);
 
@@ -99,7 +106,7 @@ const SearchableIngredientSelect = ({
         width: r.width,
         up,
         y: up ? window.innerHeight - r.top + 6 : r.bottom + 6,
-        maxH: Math.max(0, (up ? above : below) - 6)
+        maxH: Math.min(340, Math.max(140, (up ? above : below) - 6))
       });
     };
     place();
@@ -177,14 +184,15 @@ const SearchableIngredientSelect = ({
     }
   };
 
-  const categories = [
+  const categories = useMemo(() => [
     { id: 'ALL', label: 'All' },
+    ...(hasProducts ? [{ id: 'PRODUCTS', label: 'Stocked Products' }] : []),
     { id: 'PACKAGING', label: 'Cups & Packaging' },
     { id: 'SYRUPS', label: 'Syrups' },
     { id: 'DAIRY', label: 'Milks & Dairy' },
     { id: 'BEVERAGES', label: 'Tea & Coffee' },
     { id: 'TOPPINGS', label: 'Powders & Toppings' }
-  ];
+  ], [hasProducts]);
 
   return (
     <div ref={containerRef} className={`relative w-full ${className}`}>
@@ -205,11 +213,18 @@ const SearchableIngredientSelect = ({
 
         <div className="flex-1 flex items-center min-w-0">
           {selectedIngredient && !isOpen ? (
-            <div className="flex items-center justify-between w-full">
-              <span className="font-semibold text-gray-900 truncate">
-                {selectedIngredient.name}
-              </span>
-              <span className="ml-2 px-2 py-0.5 text-xs font-bold bg-gray-100 text-gray-700 rounded border border-gray-200 uppercase shrink-0">
+            <div className="flex items-center justify-between w-full gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                {selectedIngredient.itemType === 'product' && (
+                  <span className="px-1.5 py-0.5 text-[10px] font-bold bg-zinc-200 text-zinc-800 rounded uppercase shrink-0">
+                    Product
+                  </span>
+                )}
+                <span className="font-semibold text-gray-900 truncate">
+                  {selectedIngredient.name}
+                </span>
+              </div>
+              <span className="px-2 py-0.5 text-xs font-bold bg-gray-100 text-gray-700 rounded border border-gray-200 uppercase shrink-0">
                 {selectedIngredient.unit}
               </span>
             </div>
@@ -318,6 +333,11 @@ const SearchableIngredientSelect = ({
                   >
                     <div className="flex flex-col min-w-0 pr-2">
                       <div className="flex items-center gap-2">
+                        {ing.itemType === 'product' && (
+                          <span className="px-1.5 py-0.5 text-[10px] font-bold bg-zinc-200 text-zinc-800 rounded uppercase shrink-0">
+                            Product
+                          </span>
+                        )}
                         <span className="text-sm font-semibold text-gray-900 truncate">
                           {ing.name}
                         </span>
@@ -330,7 +350,7 @@ const SearchableIngredientSelect = ({
                         )}
                       </div>
                       <span className="text-xs text-gray-500 font-medium">
-                        Unit: {ing.unit} {(ing.stock_quantity !== undefined || ing.current_stock !== undefined) ? `• On Hand: ${ing.stock_quantity ?? ing.current_stock} ${ing.unit}` : ''}
+                        {ing.category ? `${ing.category} • ` : ''}Unit: {ing.unit} {(ing.stock_quantity !== undefined || ing.current_stock !== undefined) ? `• On Hand: ${ing.stock_quantity ?? ing.current_stock} ${ing.unit}` : ''}
                       </span>
                     </div>
 
@@ -348,7 +368,7 @@ const SearchableIngredientSelect = ({
           </div>
 
           <div className="shrink-0 px-3 py-2 bg-gray-50 border-t border-gray-100 flex items-center justify-between text-xs text-gray-500">
-            <span>{filteredIngredients.length} ingredients</span>
+            <span>{filteredIngredients.length} {hasProducts ? 'items' : 'ingredients'}</span>
             <span className="text-gray-400">Use ↑↓ and Enter to select</span>
           </div>
         </div>,
