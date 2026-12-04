@@ -14,9 +14,18 @@ const SupplierOrderDetailsRow = ({ po, onOpenReviewModal, onSaveItemExpiries }) 
   const [draftExpiries, setDraftExpiries] = useState(() => {
     const map = {};
     (po.purchase_order_items || []).forEach((item) => {
+      const lots = Array.isArray(item.expiry_lots) && item.expiry_lots.length > 1
+        ? item.expiry_lots.map((l) => ({
+          quantity: String(l.quantity ?? ''),
+          expiry_date: l.expiry_date ? String(l.expiry_date).split('T')[0] : '',
+          batch_code: l.batch_code || ''
+        }))
+        : null;
       map[item.id] = {
         expiry_date: item.expiry_date ? String(item.expiry_date).split('T')[0] : '',
-        batch_code: item.batch_code || ''
+        batch_code: item.batch_code || '',
+        split: Boolean(lots),
+        lots: lots || []
       };
     });
     return map;
@@ -24,13 +33,53 @@ const SupplierOrderDetailsRow = ({ po, onOpenReviewModal, onSaveItemExpiries }) 
   const [savingExpiries, setSavingExpiries] = useState(false);
   const [expiryMsg, setExpiryMsg] = useState({ type: '', text: '' });
 
+  const clearMsg = () => { if (expiryMsg.text) setExpiryMsg({ type: '', text: '' }); };
+
   const handleDraftChange = (itemId, field, value) => {
     setDraftExpiries((prev) => ({
       ...prev,
       [itemId]: { ...(prev[itemId] || {}), [field]: value }
     }));
-    if (expiryMsg.text) setExpiryMsg({ type: '', text: '' });
+    clearMsg();
   };
+
+  const remainingQty = (item) => Math.max(0, Number(item.quantity || 0) - Number(item.quantity_received || 0));
+
+  // Start a split with the whole quantity in lot 1 (keeping the current date) and an empty lot 2.
+  const handleStartSplit = (item) => {
+    setDraftExpiries((prev) => {
+      const cur = prev[item.id] || {};
+      const total = remainingQty(item);
+      const first = Math.max(1, Math.floor(total / 2));
+      return {
+        ...prev,
+        [item.id]: {
+          ...cur,
+          split: true,
+          lots: [
+            { quantity: String(first), expiry_date: cur.expiry_date || '', batch_code: cur.batch_code || '' },
+            { quantity: String(Math.max(0, total - first)), expiry_date: '', batch_code: '' }
+          ]
+        }
+      };
+    });
+    clearMsg();
+  };
+
+  const handleStopSplit = (itemId) => {
+    setDraftExpiries((prev) => {
+      const cur = prev[itemId] || {};
+      return { ...prev, [itemId]: { ...cur, split: false, expiry_date: cur.lots?.[0]?.expiry_date || cur.expiry_date || '' } };
+    });
+    clearMsg();
+  };
+
+  const updateLots = (itemId, fn) => {
+    setDraftExpiries((prev) => ({ ...prev, [itemId]: { ...prev[itemId], lots: fn(prev[itemId]?.lots || []) } }));
+    clearMsg();
+  };
+
+  const lotsTotal = (lots = []) => lots.reduce((s, l) => s + (Number(l.quantity) || 0), 0);
 
   const handleSaveExpiries = async () => {
     if (!onSaveItemExpiries) return;
@@ -40,22 +89,50 @@ const SupplierOrderDetailsRow = ({ po, onOpenReviewModal, onSaveItemExpiries }) 
         !item.is_received &&
         Number(item.quantity_received || 0) < Number(item.quantity || 0)
     );
-    const payload = activeItems.map((item) => ({
-      item_id: item.id,
-      expiry_date: draftExpiries[item.id]?.expiry_date || null,
-      batch_code: (draftExpiries[item.id]?.batch_code || '').trim() || null
-    }));
-    const pastItem = activeItems.find((item) => {
-      const exp = draftExpiries[item.id]?.expiry_date;
-      return exp && exp < todayManila;
-    });
-    if (pastItem) {
-      setExpiryMsg({
-        type: 'error',
-        text: `Expiration date for ${pastItem.products?.name || pastItem.ingredients?.name || 'item'} cannot be in the past.`
-      });
-      return;
+    const nameOf = (item) => item.products?.name || item.ingredients?.name || 'item';
+    for (const item of activeItems) {
+      const d = draftExpiries[item.id] || {};
+      if (d.split) {
+        const total = lotsTotal(d.lots);
+        const need = remainingQty(item);
+        if (d.lots.some((l) => !(Number(l.quantity) > 0))) {
+          setExpiryMsg({ type: 'error', text: `${nameOf(item)}: every lot needs a quantity.` });
+          return;
+        }
+        if (Math.abs(total - need) > 1e-6) {
+          setExpiryMsg({ type: 'error', text: `${nameOf(item)}: lots add up to ${formatNum(total)} but ${formatNum(need)} ${item.purchase_unit || ''} are ordered.` });
+          return;
+        }
+        if (d.lots.some((l) => !l.expiry_date)) {
+          setExpiryMsg({ type: 'error', text: `${nameOf(item)}: every lot needs an expiration date.` });
+          return;
+        }
+      }
+      const dates = d.split ? d.lots.map((l) => l.expiry_date) : [d.expiry_date];
+      if (dates.some((exp) => exp && exp < todayManila)) {
+        setExpiryMsg({ type: 'error', text: `Expiration date for ${nameOf(item)} cannot be in the past.` });
+        return;
+      }
     }
+    const payload = activeItems.map((item) => {
+      const d = draftExpiries[item.id] || {};
+      if (d.split) {
+        return {
+          item_id: item.id,
+          name: nameOf(item),
+          lots: d.lots.map((l) => ({
+            quantity: Number(l.quantity),
+            expiry_date: l.expiry_date,
+            batch_code: (l.batch_code || '').trim() || null
+          }))
+        };
+      }
+      return {
+        item_id: item.id,
+        expiry_date: d.expiry_date || null,
+        batch_code: (d.batch_code || '').trim() || null
+      };
+    });
     setSavingExpiries(true);
     setExpiryMsg({ type: '', text: '' });
     try {
@@ -158,7 +235,7 @@ const SupplierOrderDetailsRow = ({ po, onOpenReviewModal, onSaveItemExpiries }) 
                     const isPerishable = item.product_id || item.products
                       ? Number(item.products?.shelf_life_days) > 0
                       : !(item.ingredients?.is_perishable === false || item.ingredients?.is_perishable === 'false');
-                    const draft = draftExpiries[item.id] || { expiry_date: '', batch_code: '' };
+                    const draft = draftExpiries[item.id] || { expiry_date: '', batch_code: '', split: false, lots: [] };
                     const hasValidExp = Boolean(draft.expiry_date && draft.expiry_date >= todayManila);
                     const itemDisplayName = item.products?.name || item.ingredients?.name || 'Unknown';
                     const itemRefId = String(item.product_id || item.ingredient_id || '').substring(0, 8);
@@ -228,9 +305,91 @@ const SupplierOrderDetailsRow = ({ po, onOpenReviewModal, onSaveItemExpiries }) 
                           {isUnavailable ? (
                             <span className="text-xs text-zinc-400 italic">Unavailable</span>
                           ) : isFullyReceived || !canEditExpiries ? (
-                            <div className="text-xs text-zinc-700 font-medium">
-                              <div>{item.expiry_date ? formatDisplayDate(item.expiry_date) : (isPerishable ? 'Not encoded' : 'No expiry')}</div>
-                              {item.batch_code && <div className="text-[10px] text-zinc-500 font-mono">Lot: {item.batch_code}</div>}
+                            item.expiry_lots?.length > 1 ? (
+                              <div className="text-xs text-zinc-700 font-medium space-y-0.5">
+                                {item.expiry_lots.map((l, i) => (
+                                  <div key={i}>
+                                    <span className="font-bold">{formatNum(l.quantity)}</span> × {formatDisplayDate(l.expiry_date)}
+                                    {l.batch_code && <span className="text-[10px] text-zinc-500 font-mono"> · Lot {l.batch_code}</span>}
+                                  </div>
+                                ))}
+                              </div>
+                            ) : (
+                              <div className="text-xs text-zinc-700 font-medium">
+                                <div>{item.expiry_date ? formatDisplayDate(item.expiry_date) : (isPerishable ? 'Not encoded' : 'No expiry')}</div>
+                                {item.batch_code && <div className="text-[10px] text-zinc-500 font-mono">Lot: {item.batch_code}</div>}
+                              </div>
+                            )
+                          ) : draft.split ? (
+                            <div className="flex flex-col gap-1.5 min-w-[260px]">
+                              {draft.lots.map((lot, li) => (
+                                <div key={li} className="flex items-center gap-1">
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="any"
+                                    aria-label={`Lot ${li + 1} quantity`}
+                                    value={lot.quantity}
+                                    onChange={(e) => updateLots(item.id, (lots) => lots.map((x, j) => (j === li ? { ...x, quantity: e.target.value } : x)))}
+                                    className="w-14 px-1.5 py-1 border border-zinc-300 rounded text-xs font-bold text-center bg-white focus:outline-none focus:ring-1 focus:ring-zinc-900"
+                                  />
+                                  <input
+                                    type="date"
+                                    min={todayManila}
+                                    aria-label={`Lot ${li + 1} expiration date`}
+                                    value={lot.expiry_date}
+                                    onChange={(e) => updateLots(item.id, (lots) => lots.map((x, j) => (j === li ? { ...x, expiry_date: e.target.value } : x)))}
+                                    className="px-1.5 py-1 border border-zinc-300 rounded text-xs font-semibold bg-white focus:outline-none focus:ring-1 focus:ring-zinc-900"
+                                  />
+                                  <input
+                                    type="text"
+                                    maxLength={INPUT_LIMITS.BATCH_CODE_MAX_LEN}
+                                    aria-label={`Lot ${li + 1} code`}
+                                    value={lot.batch_code}
+                                    onChange={(e) => updateLots(item.id, (lots) => lots.map((x, j) => (j === li ? { ...x, batch_code: e.target.value } : x)))}
+                                    placeholder="Lot #"
+                                    className="w-16 px-1.5 py-1 border border-zinc-200 rounded text-[11px] font-mono bg-zinc-50 focus:bg-white focus:outline-none focus:ring-1 focus:ring-zinc-900"
+                                  />
+                                  {draft.lots.length > 2 && (
+                                    <button
+                                      type="button"
+                                      aria-label={`Remove lot ${li + 1}`}
+                                      onClick={() => updateLots(item.id, (lots) => lots.filter((_, j) => j !== li))}
+                                      className="px-1 text-zinc-400 hover:text-rose-600 bg-transparent border-none cursor-pointer text-sm leading-none"
+                                    >
+                                      ×
+                                    </button>
+                                  )}
+                                </div>
+                              ))}
+                              {(() => {
+                                const total = lotsTotal(draft.lots);
+                                const need = remainingQty(item);
+                                const ok = Math.abs(total - need) < 1e-6;
+                                return (
+                                  <div className="flex items-center gap-2 flex-wrap text-[11px]">
+                                    <span className={`font-bold ${ok ? 'text-emerald-700' : 'text-amber-700'}`}>
+                                      {formatNum(total)} of {formatNum(need)} assigned{ok ? ' ✓' : ''}
+                                    </span>
+                                    {draft.lots.length < 20 && (
+                                      <button
+                                        type="button"
+                                        onClick={() => updateLots(item.id, (lots) => [...lots, { quantity: String(Math.max(0, need - total) || ''), expiry_date: '', batch_code: '' }])}
+                                        className="font-semibold text-zinc-700 hover:underline bg-transparent border-none p-0 cursor-pointer"
+                                      >
+                                        + Add lot
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => handleStopSplit(item.id)}
+                                      className="font-medium text-zinc-400 hover:text-zinc-700 hover:underline bg-transparent border-none p-0 cursor-pointer"
+                                    >
+                                      Use one date for all
+                                    </button>
+                                  </div>
+                                );
+                              })()}
                             </div>
                           ) : (
                             <div className="flex flex-col gap-1.5 min-w-[180px]">
@@ -260,6 +419,15 @@ const SupplierOrderDetailsRow = ({ po, onOpenReviewModal, onSaveItemExpiries }) 
                                 placeholder="Lot / Batch # (optional)"
                                 className="px-2 py-1 border border-zinc-200 rounded text-[11px] font-mono bg-zinc-50 focus:bg-white focus:outline-none focus:ring-1 focus:ring-zinc-900"
                               />
+                              {remainingQty(item) > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartSplit(item)}
+                                  className="self-start text-[11px] font-medium text-zinc-500 hover:text-zinc-900 hover:underline bg-transparent border-none p-0 cursor-pointer"
+                                >
+                                  Different expiry dates? Split into lots
+                                </button>
+                              )}
                             </div>
                           )}
                         </td>

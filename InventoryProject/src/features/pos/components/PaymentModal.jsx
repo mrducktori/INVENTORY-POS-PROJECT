@@ -37,6 +37,46 @@ const generateIdempotencyKey = () => {
   return `pos-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 };
 
+// Result of a receipt scan: VERIFIED when the scanned amount equals what is due, NOT MATCHING otherwise
+// (submit is blocked for that), or a plain note when the amount could not be read.
+const PaymentScanVerdict = ({ feedback, scannedAmount, expected, compact = false }) => {
+  const pad = compact ? 'px-2 py-1.5' : 'px-3 py-2';
+  if (scannedAmount == null) {
+    return (
+      <div className={`${pad} rounded-lg text-[11px] font-semibold border ${feedback.ok ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-amber-50 border-amber-200 text-amber-800'}`}>
+        {feedback.text}
+      </div>
+    );
+  }
+  const canCompare = Number.isFinite(expected) && expected > 0;
+  const match = canCompare && Math.abs(scannedAmount - expected) < 0.01;
+  const tone = !canCompare
+    ? 'bg-zinc-50 border-zinc-200 text-zinc-800'
+    : match
+      ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+      : 'bg-rose-50 border-rose-300 text-rose-800';
+  return (
+    <div role="status" className={`${pad} rounded-lg border ${tone}`}>
+      <div className={`flex items-center gap-1.5 font-extrabold ${compact ? 'text-[11px]' : 'text-xs'}`}>
+        {canCompare && (
+          <span aria-hidden="true" className={`inline-flex items-center justify-center w-4 h-4 rounded-full text-white text-[10px] ${match ? 'bg-emerald-600' : 'bg-rose-600'}`}>
+            {match ? '✓' : '✕'}
+          </span>
+        )}
+        {!canCompare
+          ? `Receipt shows ₱${scannedAmount.toFixed(2)}. Enter the amount to check it.`
+          : match
+            ? `Payment verified: ₱${scannedAmount.toFixed(2)} matches the amount due`
+            : `Payment does not match: receipt ₱${scannedAmount.toFixed(2)}, due ₱${expected.toFixed(2)}`}
+      </div>
+      <div className="mt-0.5 text-[10px] font-semibold opacity-80">
+        {feedback.details}
+        {canCompare && !match && ' • Payment is blocked until the right receipt is scanned'}
+      </div>
+    </div>
+  );
+};
+
 const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
   const [localSettings, setLocalSettings] = useState(posSettings);
   useEffect(() => {
@@ -441,25 +481,19 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
       if (ocrData?.reference_number) {
         // Compare the scanned amount with what this payment (or split leg) must cover.
         const legAmountRaw = legIndex === null ? '' : splitLegs[legIndex]?.amount;
-        const expected = legIndex === null ? finalTotal : parseFloat(legAmountRaw);
         const scanned = Number(ocrData.amount);
         const hasScannedAmount = ocrData.amount != null && Number.isFinite(scanned);
         if (legIndex !== null && hasScannedAmount && !String(legAmountRaw || '').trim()) {
           handleSplitLegChange(legIndex, 'amount', scanned.toFixed(2));
         }
-        const canCompare = hasScannedAmount && Number.isFinite(expected) && expected > 0;
-        const amountOk = !canCompare || Math.abs(scanned - expected) < 0.01;
-        const amountNote = !hasScannedAmount
-          ? ' • Amount unreadable, check manually'
-          : !canCompare
-            ? ` • ₱${scanned.toFixed(2)}`
-            : amountOk
-              ? ` • ₱${scanned.toFixed(2)} matches`
-              : ` • AMOUNT MISMATCH: receipt ₱${scanned.toFixed(2)} vs due ₱${expected.toFixed(2)}`;
+        // The match/mismatch verdict is worked out at render time (PaymentScanVerdict) against the
+        // current amount due, so it stays right if a discount or leg amount changes after the scan.
+        const details = `Ref #${ocrData.reference_number}${ocrData.provider ? ` (${ocrData.provider})` : ''}${ocrData.instapay_reference ? ` • InstaPay Ref ${ocrData.instapay_reference}` : ''}${proofAttached ? ' • Proof attached' : ''}`;
         const feedback = {
           scannedAmount: hasScannedAmount ? scanned : null,
-          ok: hasScannedAmount && amountOk,
-          text: `Detected Ref #${ocrData.reference_number}${ocrData.provider ? ` (${ocrData.provider})` : ''}${ocrData.instapay_reference ? ` • InstaPay Ref ${ocrData.instapay_reference}` : ''}${amountNote}${proofAttached ? ' • Proof attached' : ''}`
+          ok: hasScannedAmount,
+          details,
+          text: hasScannedAmount ? details : `Detected ${details} • Amount unreadable, check it manually`
         };
         if (legIndex === null) {
           // Same cleanup the input does, so a numeric-only method doesn't get stray chars.
@@ -1097,15 +1131,7 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
                           )}
                         </div>
                         {ocrFeedback && (
-                          <div
-                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border ${
-                              ocrFeedback.ok
-                                ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                                : 'bg-amber-50 border-amber-200 text-amber-800'
-                            }`}
-                          >
-                            {ocrFeedback.text}
-                          </div>
+                          <PaymentScanVerdict feedback={ocrFeedback} scannedAmount={ocrFeedback.scannedAmount} expected={finalTotal} />
                         )}
                         <input
                           type="text"
@@ -1369,15 +1395,12 @@ const PaymentModal = ({ order, posSettings = null, onConfirm, onClose }) => {
                         );
                       })()}
                       {legOcrFeedback[idx] && (
-                        <div
-                          className={`text-[11px] font-semibold px-2 py-1 rounded border ${
-                            legOcrFeedback[idx].ok
-                              ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                              : 'bg-amber-50 border-amber-200 text-amber-800'
-                          }`}
-                        >
-                          {legOcrFeedback[idx].text}
-                        </div>
+                        <PaymentScanVerdict
+                          feedback={legOcrFeedback[idx]}
+                          scannedAmount={leg.ocr_amount ?? null}
+                          expected={parseFloat(leg.amount)}
+                          compact
+                        />
                       )}
                     </div>
                   ))}

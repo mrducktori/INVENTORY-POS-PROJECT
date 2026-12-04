@@ -1001,6 +1001,9 @@ const enrichPOsWithIngredientPerishability = (pos = [], metaMap = {}, expiryMap 
       const storedExp = expiryMap?.[item.id];
       const resolvedExpiry = item.expiry_date || storedExp?.expiry_date || null;
       const resolvedBatch = item.batch_code || storedExp?.batch_code || null;
+      // Supplier split of this line into lots with different expiries (null = one expiry for all).
+      const expiryLots = Array.isArray(storedExp?.lots) && storedExp.lots.length > 1 ? storedExp.lots : null;
+      item = { ...item, expiry_lots: expiryLots };
       if (item?.products) {
         const shelfDays = Number(item.products.shelf_life_days) > 0 ? Number(item.products.shelf_life_days) : null;
         return {
@@ -1542,6 +1545,41 @@ const EXPIRY_EDIT_LOCKED_STATUSES = new Set(["delivering", "in transit", "receiv
 export const isSupplierExpiryEditable = (status) =>
   !EXPIRY_EDIT_LOCKED_STATUSES.has(String(status || "").trim().toLowerCase());
 
+const MAX_EXPIRY_LOTS = 20;
+
+/**
+ * Validates a supplier's split of one PO line into lots with different expiry dates.
+ * Returns null when the line is not split (fewer than 2 lots); otherwise the lots sorted
+ * earliest-expiry first. Lot quantities must add up exactly to what is still to be delivered.
+ */
+export const cleanExpiryLots = (lots, lineRemaining, label = "item") => {
+  if (!Array.isArray(lots) || lots.length < 2) return null;
+  const bad = (msg) => Object.assign(new Error(`${label}: ${msg}`), { status: 400 });
+  if (lots.length > MAX_EXPIRY_LOTS) throw bad(`at most ${MAX_EXPIRY_LOTS} lots per item.`);
+
+  const seenCodes = new Set();
+  let total = 0;
+  const cleaned = lots.map((lot, i) => {
+    const quantity = Number(lot?.quantity);
+    if (!Number.isFinite(quantity) || quantity <= 0) throw bad(`lot ${i + 1} quantity must be more than 0.`);
+    if (!lot?.expiry_date) throw bad(`lot ${i + 1} needs an expiration date.`);
+    const expiry_date = batchService.validateOptionalExpiryDate(lot.expiry_date, { rejectPast: true });
+    const batch_code = batchService.validateOptionalBatchCode(lot?.batch_code);
+    if (batch_code) {
+      const key = batch_code.toLowerCase();
+      if (seenCodes.has(key)) throw bad(`lot code "${batch_code}" is used twice.`);
+      seenCodes.add(key);
+    }
+    total += quantity;
+    return { quantity, expiry_date, batch_code };
+  });
+
+  if (Math.abs(total - Number(lineRemaining)) > 1e-6) {
+    throw bad(`lot quantities add up to ${total} but ${Number(lineRemaining)} are being delivered.`);
+  }
+  return cleaned.sort((a, b) => String(a.expiry_date).localeCompare(String(b.expiry_date)));
+};
+
 /** Saves supplier-encoded batch expiry dates / lot codes for a PO's items. */
 export const saveSupplierItemExpiries = async (poId, items = [], supplierUserId = null) => {
   if (!Array.isArray(items) || items.length === 0) {
@@ -1550,7 +1588,7 @@ export const saveSupplierItemExpiries = async (poId, items = [], supplierUserId 
 
   const { data: po, error: poErr } = await supabase
     .from("purchase_orders")
-    .select("id, status, supplier_id, purchase_order_items(id, ingredient_id)")
+    .select("id, status, supplier_id, purchase_order_items(id, ingredient_id, quantity, quantity_received)")
     .eq("id", poId)
     .single();
   if (poErr || !po) {
@@ -1560,18 +1598,26 @@ export const saveSupplierItemExpiries = async (poId, items = [], supplierUserId 
     throw Object.assign(new Error(`Cannot edit expiry dates for a ${po.status} purchase order.`), { status: 409 });
   }
 
-  const validItemIds = new Set((po.purchase_order_items || []).map((i) => String(i.id)));
+  const poItemsById = new Map((po.purchase_order_items || []).map((i) => [String(i.id), i]));
   const cleaned = [];
   for (const entry of items) {
     const itemId = String(entry?.item_id || entry?.id || "");
-    if (!validItemIds.has(itemId)) {
+    const poItem = poItemsById.get(itemId);
+    if (!poItem) {
       throw Object.assign(new Error("One or more items do not belong to this purchase order."), { status: 400 });
+    }
+    const remaining = Math.max(0, Number(poItem.quantity || 0) - Number(poItem.quantity_received || 0));
+    const lots = cleanExpiryLots(entry?.lots, remaining, entry?.name ? String(entry.name).slice(0, 80) : "Item");
+    if (lots) {
+      // The line-level date is the earliest lot, so the "all expiries set" checks keep working.
+      cleaned.push({ item_id: itemId, expiry_date: lots[0].expiry_date, batch_code: null, lots });
+      continue;
     }
     const expiry_date = entry?.expiry_date
       ? batchService.validateOptionalExpiryDate(entry.expiry_date, { rejectPast: true })
       : null;
     const batch_code = batchService.validateOptionalBatchCode(entry?.batch_code);
-    cleaned.push({ item_id: itemId, expiry_date, batch_code });
+    cleaned.push({ item_id: itemId, expiry_date, batch_code, lots: null });
   }
 
   // Store-wide lock: all POs share one cms_content row. Distinct key; nothing inside takes a PO lock.
@@ -1582,6 +1628,7 @@ export const saveSupplierItemExpiries = async (poId, items = [], supplierUserId 
         map[c.item_id] = {
           expiry_date: c.expiry_date || null,
           batch_code: c.batch_code || null,
+          ...(c.lots ? { lots: c.lots } : {}),
           updated_at: new Date().toISOString()
         };
       } else {

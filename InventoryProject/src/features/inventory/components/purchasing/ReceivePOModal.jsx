@@ -22,9 +22,30 @@ const ReceivePOModal = ({ po, onClose, onSubmit }) => {
       const supplierExpiry = item.expiry_date ? String(item.expiry_date).split('T')[0] : '';
       const shelfDays = Number(itemMeta?.default_shelf_life_days || itemMeta?.shelf_life_days) || 0;
       const defaultExpiry = supplierExpiry || (isPerishable && shelfDays > 0 ? addDaysManila(todayManila, shelfDays) : '');
+      const remaining = Math.max(0, (item.quantity || 0) - (item.quantity_received || 0));
+      // Supplier split this line into lots with different expiries: receive each lot as its own batch.
+      let lots = null;
+      if (!isFullyReceivedAlready && Array.isArray(item.expiry_lots) && item.expiry_lots.length > 1) {
+        let left = remaining;
+        lots = item.expiry_lots.map((l) => {
+          const qty = Math.min(Number(l.quantity) || 0, left);
+          left -= qty;
+          return {
+            supplier_qty: Number(l.quantity) || 0,
+            received: qty,
+            expiry_date: l.expiry_date ? String(l.expiry_date).split('T')[0] : '',
+            batch_code: l.batch_code || ''
+          };
+        });
+      }
       return {
         ...item,
-        received_now: isFullyReceivedAlready ? 0 : Math.max(1, (item.quantity || 1) - (item.quantity_received || 0)),
+        lots,
+        received_now: isFullyReceivedAlready
+          ? 0
+          : lots
+            ? lots.reduce((s, l) => s + l.received, 0)
+            : Math.max(1, remaining),
         expiry_date: defaultExpiry,
         batch_code: item.batch_code || '',
         has_supplier_expiry: Boolean(supplierExpiry),
@@ -65,7 +86,8 @@ const ReceivePOModal = ({ po, onClose, onSubmit }) => {
     setItems((prev) =>
       prev.map((poItem) => {
         const isFullyReceivedAlready = poItem.is_received || poItem.quantity_received >= poItem.quantity;
-        if (isFullyReceivedAlready) return poItem;
+        // Lot-split lines keep the supplier's per-lot dates; a single scanned date would flatten them.
+        if (isFullyReceivedAlready || poItem.lots) return poItem;
 
         const maxRemaining = Math.max(0, (poItem.quantity || 0) - (poItem.quantity_received || 0));
         const meta = poItem.products || poItem.ingredients;
@@ -126,6 +148,22 @@ const ReceivePOModal = ({ po, onClose, onSubmit }) => {
     setItems(prev => prev.map(item => item.id === id ? { ...item, batch_code: val } : item));
   };
 
+  // Edit one lot of a lot-split line; the line's received_now is always the sum of its lots.
+  const handleLotChange = (id, lotIndex, field, val) => {
+    setItems(prev => prev.map(item => {
+      if (item.id !== id || !item.lots) return item;
+      const lots = item.lots.map((lot, i) => {
+        if (i !== lotIndex) return lot;
+        if (field !== 'received') return { ...lot, [field]: val };
+        const maxRemaining = Math.max(0, (item.quantity || 0) - (item.quantity_received || 0));
+        const others = item.lots.reduce((s, l, j) => (j === lotIndex ? s : s + l.received), 0);
+        const parsed = parseFloat(val);
+        return { ...lot, received: Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, Math.max(0, maxRemaining - others)) : 0 };
+      });
+      return { ...item, lots, received_now: lots.reduce((s, l) => s + l.received, 0) };
+    }));
+  };
+
   const todayManila = getManilaDateOnly();
   const isPerishableItem = (item) => {
     if (item.product_id || item.products) {
@@ -133,22 +171,38 @@ const ReceivePOModal = ({ po, onClose, onSubmit }) => {
     }
     return !(item.ingredients?.is_perishable === false || item.ingredients?.is_perishable === 'false');
   };
+  // One entry per batch: a lot-split line sends one entry per lot (same PO line id, its own qty/expiry).
   const itemsToSubmit = items
     .filter(item => !(item.is_received || (item.quantity_received || 0) >= (item.quantity || 0)) && item.received_now > 0)
-    .map(item => ({
-      ...item,
-      quantity_received_now: item.received_now,
-      expiry_date: isPerishableItem(item) ? item.expiry_date || null : (item.expiry_date || null),
-      batch_code: item.batch_code?.trim() || null
-    }));
+    .flatMap(item => (item.lots
+      ? item.lots
+        .map((lot, i) => ({ lot, i }))
+        .filter(({ lot }) => lot.received > 0)
+        .map(({ lot, i }) => ({
+          ...item,
+          _key: `${item.id}-lot${i}`,
+          _lot_label: `Lot ${i + 1}`,
+          quantity_received_now: lot.received,
+          expiry_date: lot.expiry_date || null,
+          batch_code: lot.batch_code?.trim() || null
+        }))
+      : [{
+        ...item,
+        _key: String(item.id),
+        quantity_received_now: item.received_now,
+        expiry_date: item.expiry_date || null,
+        batch_code: item.batch_code?.trim() || null
+      }]));
+  const linesToSubmit = new Set(itemsToSubmit.map((i) => i.id)).size;
 
   const isComplete = items.every(item => item.is_received || ((item.quantity_received || 0) + (item.received_now || 0)) >= item.quantity);
   const newStatus = isComplete ? 'Received' : 'Partial';
 
   const expiryError = (item) => {
     if (!isPerishableItem(item)) return '';
-    if (!item.expiry_date) return 'Expiration date is required for perishable items.';
-    if (item.expiry_date < todayManila) return 'Expiration date cannot be in the past.';
+    const dates = item.lots ? item.lots.filter((l) => l.received > 0).map((l) => l.expiry_date) : [item.expiry_date];
+    if (dates.some((d) => !d)) return 'Expiration date is required for perishable items.';
+    if (dates.some((d) => d < todayManila)) return 'Expiration date cannot be in the past.';
     if (item.has_supplier_expiry && !item.editing_supplier_expiry && !item.expiry_verified) {
       return 'Confirm supplier-encoded expiration date matches physical stock.';
     }
@@ -181,7 +235,8 @@ const ReceivePOModal = ({ po, onClose, onSubmit }) => {
     const init = initialItems[i];
     return item.received_now !== init.received_now
       || (item.expiry_date || '') !== (init.expiry_date || '')
-      || (item.batch_code || '') !== (init.batch_code || '');
+      || (item.batch_code || '') !== (init.batch_code || '')
+      || (item.lots !== init.lots && JSON.stringify(item.lots) !== JSON.stringify(init.lots));
   });
   const closeBlocked = saving || isDirty;
   const handleReset = () => { setItems(initialItems); setOcrFeedback(''); };
@@ -276,25 +331,103 @@ const ReceivePOModal = ({ po, onClose, onSubmit }) => {
                                   className="w-20 px-3 py-2 text-sm md:text-base font-bold text-zinc-900 text-center border-none focus:outline-none"
                                   value={item.received_now === 0 ? '' : item.received_now}
                                   onChange={(e) => handleQuantityChange(item.id, e.target.value)}
+                                  readOnly={Boolean(item.lots)}
+                                  title={item.lots ? 'Total of the lots below' : undefined}
                                   placeholder="0"
                                 />
                                 <div className="px-3 py-2 bg-zinc-50 border-l border-zinc-200 text-xs md:text-sm font-semibold text-zinc-700">
                                   {item.purchase_unit}
                                 </div>
-                                <button
-                                  type="button"
-                                  className="px-3 py-2 bg-zinc-100 hover:bg-zinc-200 border-l border-zinc-200 text-xs font-bold text-zinc-700 transition-colors uppercase tracking-wider cursor-pointer"
-                                  onClick={() => setMaxQuantity(item.id, maxRemaining)}
-                                >
-                                  Max
-                                </button>
+                                {!item.lots && (
+                                  <button
+                                    type="button"
+                                    className="px-3 py-2 bg-zinc-100 hover:bg-zinc-200 border-l border-zinc-200 text-xs font-bold text-zinc-700 transition-colors uppercase tracking-wider cursor-pointer"
+                                    onClick={() => setMaxQuantity(item.id, maxRemaining)}
+                                  >
+                                    Max
+                                  </button>
+                                )}
                               </div>
                             </div>
                           )}
                         </div>
                       </div>
 
-                      {!isFullyReceivedAlready && (
+                      {!isFullyReceivedAlready && item.lots && (
+                        <div className="flex flex-col gap-2 pt-3 border-t border-zinc-100">
+                          <div className="flex items-center justify-between">
+                            <label className="text-[11px] font-bold text-zinc-500 uppercase tracking-wider">
+                              Supplier lots ({item.lots.length}) · different expiry dates
+                            </label>
+                            {isPerishableItem(item) && (
+                              <button
+                                type="button"
+                                onClick={() => setItems(prev => prev.map(x => x.id === item.id ? { ...x, editing_supplier_expiry: !x.editing_supplier_expiry } : x))}
+                                className="text-[11px] font-semibold text-zinc-500 hover:text-zinc-900 cursor-pointer bg-transparent border-none p-0"
+                              >
+                                {item.editing_supplier_expiry ? 'Done adjusting' : 'Adjust dates'}
+                              </button>
+                            )}
+                          </div>
+                          {item.lots.map((lot, li) => (
+                            <div key={li} className="flex flex-wrap items-center gap-2 px-3 py-2 rounded-lg bg-zinc-50 border border-zinc-200">
+                              <span className="text-[11px] font-bold text-zinc-500 w-10">Lot {li + 1}</span>
+                              <div className="flex items-center border border-zinc-300 rounded-lg overflow-hidden bg-white">
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="any"
+                                  aria-label={`Lot ${li + 1} received quantity`}
+                                  value={lot.received === 0 ? '' : lot.received}
+                                  onChange={(e) => handleLotChange(item.id, li, 'received', e.target.value)}
+                                  placeholder="0"
+                                  className="w-14 px-2 py-1 text-xs font-bold text-center border-none focus:outline-none"
+                                />
+                                <span className="px-2 py-1 bg-zinc-50 border-l border-zinc-200 text-[11px] text-zinc-500">of {formatNum(lot.supplier_qty)}</span>
+                              </div>
+                              {item.editing_supplier_expiry ? (
+                                <input
+                                  type="date"
+                                  min={todayManila}
+                                  aria-label={`Lot ${li + 1} expiration date`}
+                                  value={lot.expiry_date || ''}
+                                  onChange={(e) => handleLotChange(item.id, li, 'expiry_date', e.target.value)}
+                                  className="px-2 py-1 border border-zinc-300 rounded-lg text-xs font-semibold bg-white focus:outline-none focus:ring-2 focus:ring-zinc-900"
+                                />
+                              ) : (
+                                <span className="px-2 py-1 rounded-lg bg-white border border-zinc-200 text-xs font-bold text-zinc-900">
+                                  Exp {lot.expiry_date ? formatDisplayDate(lot.expiry_date) : '—'}
+                                </span>
+                              )}
+                              <input
+                                type="text"
+                                maxLength={INPUT_LIMITS.BATCH_CODE_MAX_LEN}
+                                aria-label={`Lot ${li + 1} code`}
+                                value={lot.batch_code || ''}
+                                onChange={(e) => handleLotChange(item.id, li, 'batch_code', e.target.value)}
+                                placeholder="Lot # (auto)"
+                                className="w-28 px-2 py-1 border border-zinc-300 rounded-lg text-[11px] font-mono bg-white focus:outline-none focus:ring-2 focus:ring-zinc-900"
+                              />
+                            </div>
+                          ))}
+                          {isPerishableItem(item) && item.received_now > 0 && !item.editing_supplier_expiry && (
+                            <label className="flex items-center gap-2 text-xs font-semibold text-zinc-800 cursor-pointer select-none">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(item.expiry_verified)}
+                                onChange={(e) => setItems(prev => prev.map(x => x.id === item.id ? { ...x, expiry_verified: e.target.checked } : x))}
+                                className="w-3.5 h-3.5 accent-zinc-900 rounded cursor-pointer"
+                              />
+                              <span>Verify each lot's count and expiry match the physical delivery</span>
+                            </label>
+                          )}
+                          {item.received_now > 0 && expiryError(item) && (
+                            <span className="text-[11px] text-red-600 font-semibold">{expiryError(item)}</span>
+                          )}
+                        </div>
+                      )}
+
+                      {!isFullyReceivedAlready && !item.lots && (
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-zinc-100">
                           <div className="flex flex-col gap-1.5">
                             <div className="flex items-center justify-between">
@@ -399,7 +532,7 @@ const ReceivePOModal = ({ po, onClose, onSubmit }) => {
                     : 'bg-zinc-200 text-zinc-400 cursor-not-allowed border border-zinc-300'
                 }`}
               >
-                <span className="inline-flex items-center gap-1">Review Receipt ({itemsToSubmit.length} items) <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M14 5l7 7m0 0l-7 7m7-7H3" /></svg></span>
+                <span className="inline-flex items-center gap-1">Review Receipt ({linesToSubmit} items) <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M14 5l7 7m0 0l-7 7m7-7H3" /></svg></span>
               </button>
             </div>
           </form>
@@ -435,7 +568,7 @@ const ReceivePOModal = ({ po, onClose, onSubmit }) => {
                   } />
                 </div>
                 <span className="text-xs font-semibold text-zinc-500">
-                  {itemsToSubmit.length} item{itemsToSubmit.length === 1 ? '' : 's'} updating
+                  {linesToSubmit} item{linesToSubmit === 1 ? "" : "s"} updating
                 </span>
               </div>
 
@@ -447,12 +580,16 @@ const ReceivePOModal = ({ po, onClose, onSubmit }) => {
                   {itemsToSubmit.map(item => {
                     const conv = Number(item.conversion_factor || 1);
                     const baseUnits = Number(item.quantity_received_now) * conv;
-                    const remainingAfter = item.quantity - (item.quantity_received + item.quantity_received_now);
+                    // received_now is the whole line's total (sum of lots), so this stays right for split lines.
+                    const remainingAfter = item.quantity - ((item.quantity_received || 0) + item.received_now);
 
                     return (
-                      <div key={item.id} className="p-3.5 flex items-center justify-between text-xs md:text-sm">
+                      <div key={item._key} className="p-3.5 flex items-center justify-between text-xs md:text-sm">
                         <div>
-                          <div className="font-bold text-zinc-900">{item.products?.name || item.ingredients?.name}</div>
+                          <div className="font-bold text-zinc-900">
+                            {item.products?.name || item.ingredients?.name}
+                            {item._lot_label && <span className="ml-1.5 text-[11px] font-semibold text-zinc-500">· {item._lot_label}</span>}
+                          </div>
                           <div className="text-zinc-500 font-medium">
                             Receiving: {item.quantity_received_now} {item.purchase_unit}
                             {conv > 1 && ` (+${baseUnits.toLocaleString()} ${item.products ? 'pcs' : (item.ingredients?.unit || 'base units')})`}

@@ -8,6 +8,11 @@ export const getRecipesByProduct = async (product_id) => {
   return apiCall(`/recipes/product/${product_id}`, { method: 'GET' });
 };
 
+/** Ask the server (Gemini, volume formula fallback) for per-cup-size quantities. Saves nothing. */
+export const suggestRecipeSizes = async (product_id) => {
+  return apiCall(`/recipes/product/${product_id}/auto-size`, { method: 'POST' });
+};
+
 export const createRecipe = async (recipe) => {
   return apiCall('/recipes', {
     method: 'POST',

@@ -1,5 +1,6 @@
 import express from "express";
 import * as recipesService from "../services/recipesService.js";
+import { suggestRecipeSizes } from "../services/recipeAutoSizeService.js";
 import { logAudit } from "../utils/auditHelper.js";
 import { invalidateAnalyticsCache } from "./analytics.js";
 import { requireRole } from "../middleware/authMiddleware.js";
@@ -27,6 +28,21 @@ router.get("/product/:product_id", async (req, res) => {
     res.json(recipes);
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+// Suggest per-cup-size quantities (Gemini, volume formula as fallback). Read-only: nothing is saved.
+router.post("/product/:product_id/auto-size", requireRecipeWriteAccess, async (req, res) => {
+  try {
+    const result = await suggestRecipeSizes(req.params.product_id);
+    await logAudit("RECIPE_AUTOSIZE_SUGGESTED", req.user.id, {
+      product_id: req.params.product_id,
+      source: result.source,
+      lines: result.items.length
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
   }
 });
 

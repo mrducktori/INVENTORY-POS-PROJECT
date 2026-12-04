@@ -6,6 +6,7 @@ import { getEffectiveSizes, isBaseSize, isStandaloneNoSize, getSizeVolumeRank } 
 import ConfirmModal from '../../../../components/shared/ConfirmModal';
 import { useEscapeGuard } from '../../../../components/shared/useEscapeGuard';
 import UnsavedNotice from '../../../../components/shared/UnsavedNotice';
+import { suggestRecipeSizes } from '../../../../api/recipesApi';
 
 const ModifyProductModal = ({
   selectedProduct,
@@ -57,6 +58,8 @@ const ModifyProductModal = ({
   const [editRecipeUnit, setEditRecipeUnit] = useState('');
   const [sizeTab, setSizeTab] = useState('');
   const [confirmCopy, setConfirmCopy] = useState(false);
+  // Auto-size: { loading, error, data } where data is the server's suggestion awaiting Apply.
+  const [autoSize, setAutoSize] = useState({ loading: false, error: '', data: null, applying: false });
   const quantityInputRef = useRef(null);
 
   const current = {
@@ -117,6 +120,36 @@ const ModifyProductModal = ({
       ? await saveSizeValue({ ...r, recipe_unit: unitToUse }, editRecipeQty)
       : await onUpdateRecipeItem(r.id, editRecipeQty, editRecipeUnit, r.size_quantities);
     if (ok !== false) setEditingRecipeId(null);
+  };
+  const runAutoSize = async () => {
+    setAutoSize({ loading: true, error: '', data: null, applying: false });
+    try {
+      const data = await suggestRecipeSizes(selectedProduct.id);
+      setAutoSize({ loading: false, error: '', data, applying: false });
+    } catch (err) {
+      setAutoSize({ loading: false, error: err.message || 'Auto-size failed.', data: null, applying: false });
+    }
+  };
+  const applyAutoSize = async () => {
+    const data = autoSize.data;
+    if (!data) return;
+    setAutoSize((s) => ({ ...s, applying: true }));
+    const failed = [];
+    for (const item of data.items) {
+      const r = recipe.find((x) => String(x.id) === String(item.recipe_id));
+      if (!r) continue;
+      // Replace this size's old key whatever its spelling/case, keep any other sizes' values.
+      const map = { ...(r.size_quantities && typeof r.size_quantities === 'object' ? r.size_quantities : {}) };
+      for (const name of Object.keys(item.suggested)) {
+        for (const k of Object.keys(map)) if (k.trim().toLowerCase() === name.trim().toLowerCase()) delete map[k];
+        map[name] = item.suggested[name];
+      }
+      const ok = await onUpdateRecipeItem(r.id, r.quantity_used, r.recipe_unit || r.ingredients?.unit, map);
+      if (ok === false) failed.push(item.ingredient);
+    }
+    setAutoSize(failed.length
+      ? { loading: false, data, applying: false, error: `Could not save: ${failed.join(', ')}. The others were saved.` }
+      : { loading: false, error: '', data: null, applying: false });
   };
   const copyBaseToSize = async () => {
     setConfirmCopy(false);
@@ -354,6 +387,95 @@ const ModifyProductModal = ({
                   <p className="m-0 text-xs text-gray-600">
                     <strong className="text-gray-900">Editing: {baseSizeLabel}</strong> amounts. Switch to a cup size tab above to set exact amounts per cup.
                   </p>
+                )}
+
+                {tabSizes.length > 0 && (
+                  <div className="mt-2.5 p-3 rounded-xl border border-gray-200 bg-gray-50">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <span className="text-xs text-gray-600">
+                        <strong className="text-gray-900">Auto-size</strong>: fill every cup size from the {baseSizeLabel} amounts. You review before anything is saved.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={runAutoSize}
+                        disabled={autoSize.loading || autoSize.applying || dirty}
+                        title={dirty ? 'Save your product changes first (sizes must be saved)' : undefined}
+                        className="px-3 py-1.5 bg-gray-900 hover:bg-black text-white rounded-lg text-xs font-bold cursor-pointer shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        {autoSize.loading ? 'Calculating…' : 'Auto-size all cups'}
+                      </button>
+                    </div>
+                    {autoSize.error && (
+                      <div className="mt-2 px-2.5 py-1.5 rounded-lg bg-red-50 border border-red-200 text-[11px] font-semibold text-red-700">{autoSize.error}</div>
+                    )}
+                    {autoSize.data && (
+                      <div className="mt-2.5">
+                        <div className="mb-1.5 text-[11px] font-semibold text-gray-600">
+                          {autoSize.data.source === 'ai'
+                            ? 'Suggested by AI (checked: a bigger cup never gets less).'
+                            : autoSize.data.source === 'mixed'
+                              ? 'Suggested by AI; some amounts calculated from cup volume.'
+                              : 'AI unavailable, so amounts are calculated from cup volume. Cups, lids and pcs stay the same.'}
+                        </div>
+                        <div className="overflow-x-auto border border-gray-200 rounded-lg bg-white">
+                          <table className="w-full text-left border-collapse text-xs">
+                            <thead>
+                              <tr className="bg-gray-100/70 border-b border-gray-200">
+                                <th className="px-3 py-2 font-bold text-gray-600">Ingredient</th>
+                                <th className="px-3 py-2 font-bold text-gray-600 text-right">{autoSize.data.base_size} (base)</th>
+                                {autoSize.data.sizes.map((s) => (
+                                  <th key={s} className="px-3 py-2 font-bold text-gray-600 text-right">{s}</th>
+                                ))}
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-gray-100">
+                              {autoSize.data.items.map((item) => {
+                                const r = recipe.find((x) => String(x.id) === String(item.recipe_id));
+                                return (
+                                  <tr key={item.recipe_id}>
+                                    <td className="px-3 py-1.5 font-semibold text-gray-900">{item.ingredient}</td>
+                                    <td className="px-3 py-1.5 text-right text-gray-500">{item.base_qty} {item.unit}</td>
+                                    {autoSize.data.sizes.map((s) => {
+                                      const curKey = r?.size_quantities && Object.keys(r.size_quantities).find((k) => k.trim().toLowerCase() === s.trim().toLowerCase());
+                                      const cur = curKey !== undefined && curKey !== null ? r.size_quantities[curKey] : null;
+                                      const next = item.suggested[s];
+                                      const changed = cur === null || cur === '' || Number(cur) !== Number(next);
+                                      return (
+                                        <td key={s} className="px-3 py-1.5 text-right whitespace-nowrap">
+                                          <span className={`font-bold ${changed ? 'text-gray-900' : 'text-gray-400'}`}>{next}</span>
+                                          {changed && cur !== null && cur !== '' && (
+                                            <span className="ml-1 text-[10px] text-gray-400 line-through">{cur}</span>
+                                          )}
+                                        </td>
+                                      );
+                                    })}
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                        <div className="mt-2 flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setAutoSize({ loading: false, error: '', data: null, applying: false })}
+                            disabled={autoSize.applying}
+                            className="px-3 py-1.5 bg-white border border-gray-300 rounded-lg text-xs font-bold text-gray-700 hover:bg-gray-100 cursor-pointer disabled:opacity-50"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={applyAutoSize}
+                            disabled={autoSize.applying}
+                            className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-bold cursor-pointer disabled:opacity-50"
+                          >
+                            {autoSize.applying ? 'Saving…' : 'Apply to all sizes'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
             )}

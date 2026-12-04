@@ -746,7 +746,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // `parse` turns the reply text into a value; a reply it rejects counts as a failed attempt (next model/key).
 // `code` turns on Gemini's built-in Python sandbox, so the model can run its own analysis before answering.
 // `deadline` (ms timestamp) stops the retries once there is no time left, so a caller with its own time limit gets an answer.
-const callGemini = async (prompt, { code = false, parse, deadline = Infinity }) => {
+export const callGemini = async (prompt, { code = false, parse, deadline = Infinity }) => {
   const keys = [process.env.GEMINI_API_KEY, process.env.GEMINI_API_KEY_BACKUP].filter(Boolean);
   const models = [...new Set([
     process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
