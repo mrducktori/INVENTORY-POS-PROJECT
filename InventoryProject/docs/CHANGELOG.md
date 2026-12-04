@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Real-Life Shelf Life & Expiry Calibration - 2026-12-04]
+- **Aligned Category, Raw Material, Opening Batch, and Product Shelf Lives (`docs/database/calibrate_real_life_expiry.mjs`)**:
+  - Added missing `ADD-ONS` rule (`is_perishable: true`, `default_shelf_life_days: 30`) in `raw_material_category_shelf_life` so `NATA DE COCO` carries a default shelf life.
+  - Set realistic item-level perishability overrides in `ingredients` where items differed from their category defaults: `ROCK SALT` marked non-perishable (`is_perishable: false`), dry/canned dairy items (`NON-DAIRY CREAMER` `365d`, `CREAM CHEESE POWDER` `180d`, `EVAPORATED MILK` `180d`, `CONDENSED MILK` `180d`, `HEAVY CREAM` `14d`), fresh/chilled items (`FRESH MINT LEAVES` `7d`, `YAKULT` `30d`, `COLD BREW` `14d`, `COLD BREW GROUNDS` `90d`, `SINGLE ORIGIN BEANS` `90d`), dry/packed toppings & bases (`CHOCOLATE CHIPS` `365d`, `BISCOFF CRUMBS` `180d`, `CRUSHED COOKIES` `180d`, `FRUIT POPPING BOBA` `90d`, `TAPIOCA PEARLS` `30d`, `BLUEBERRY` `30d`, `FRAPPE BASE` `365d`, `ASSAM BLACK TEA LEAVES` `365d`, `MATCHA POWDER` `180d`, `BROWN SUGAR` `365d`, `FRUCTOSE` `365d`).
+  - Calibrated unrealistic `INITIAL_SEED` `inventory_batches.expiry_date` values without modifying any stock quantities, purchase-order lots, or the expired `VANILLA SYRUP` demo batch.
+  - Populated `products.shelf_life_days` for all 6 active stock-tracked products (`Butter Croissant` `3d`, `BLUEBERRY CHEESECAKE` `4d`, `CHEESECAKE` `5d`, `CHOCOLATE CHIP COOKIE` `7d`, `Dark Chocolate Cookie` `7d`, `Bottled Cold Brew 350ml` `7d`) so product reorder caps reflect freshness.
+
+## [Void Stock Movement Reconciliation (No Double Deduction) - 2026-12-04]
+- **Prevented Double-Counting Voided Sales in Stock Movement Report (`stockMovementReconcile.js`, `useStockMovementReport.js`)**:
+  - Updated `useStockMovementReport.js` to fetch voided sales (`status=VOIDED`) alongside wastage and audit logs and pass them through `reconcileStockMovementsWithVoids()`.
+  - Voided ingredient deductions that already have a corresponding `[VOID]` / `[REFUND]` entry in the `wastage` table now replace the original `Stock Out` row (carrying the voided receipt label and `Void (Wastage)` direction badge) instead of counting twice in `Stock Outflow (-)` + `Wastage / Loss (-)` and `Net Movement`.
+  - Voided stock-tracked finished products (`PRODUCT_DEDUCTED`, which do not write `wastage` table rows) are now reclassified in place from `Stock Out` to `Void (Wastage)`.
+
 ## [POS Void/Refund & Receipt Journal Server Filters - 2026-12-04]
 - **Full History Filtering for Past Voids & Refunds (`server/routes/sales.js`, `src/api/salesApi.js`, `PosVoidRefundSection.jsx`, `useSalesReceiptJournal.js`, `ReceiptJournalToolbar.jsx`)**:
   - Replaced the hardcoded 40-sale fetch limit in `PosVoidRefundSection.jsx` with server-side pagination, status filtering (`Completed Only`, `Voided & Refunded`, `Refunded Only`, `All`), debounced search (matching receipt #, cashier, items, and void reason/approver), and date range presets/inputs (`All Dates`, `Today`, `7 Days`, `30 Days`, custom `From`/`To`).

@@ -6,6 +6,7 @@ import { isPurchaseOrderOverdue } from "../services/purchasingService.js";
 import { extractGcashReferenceFromText } from "../services/ocrService.js";
 import { resolveRecipeQuantityForSize } from "../services/recipesService.js";
 import { isSaleVoidedOrRefunded, matchesSaleSearch, resolveSaleDerivedStatus } from "../routes/sales.js";
+import { reconcileStockMovementsWithVoids } from "../../src/features/reports/utils/stockMovementReconcile.js";
 
 test("relative stock math", () => {
   assert.equal(pos.computeNextProductStock(5, -3), 2);
@@ -433,4 +434,127 @@ test("void/refund status derivation and search match both native status and void
   assert.equal(matchesSaleSearch(sampleSale, "ortega", voidsMap.s1), true);
   assert.equal(matchesSaleSearch(sampleSale, "64068381", voidsMap.s1), true);
   assert.equal(matchesSaleSearch(sampleSale, "unmatched", voidsMap.s1), false);
+});
+
+test("reconcileStockMovementsWithVoids replaces/reclassifies voided sale deductions without double subtraction", () => {
+  const voidedSalesById = new Map([
+    [
+      "sale-drink",
+      {
+        id: "sale-drink",
+        receipt_number: "RCP-1001",
+        status: "VOIDED",
+        void_info: {
+          action_type: "VOID",
+          reason: "Wrong item prepared",
+          approved_by_name: "Ms. Ortega",
+          created_at: "2026-12-01T01:19:35Z"
+        }
+      }
+    ],
+    [
+      "sale-cookie",
+      {
+        id: "sale-cookie",
+        receipt_number: "RCP-1002",
+        status: "VOIDED",
+        void_info: {
+          action_type: "VOID",
+          reason: "Cancelled pastry",
+          approved_by_name: "Ms. Ortega",
+          created_at: "2026-12-01T01:19:40Z"
+        }
+      }
+    ]
+  ]);
+
+  const directWastageMovements = [
+    {
+      id: "wastage-w1",
+      timestamp: "2026-12-01T01:19:36Z",
+      action: "WASTAGE",
+      movementType: "WASTAGE",
+      directionLabel: "Void (Wastage)",
+      itemType: "Ingredient",
+      ingredientId: "ing-milk",
+      name: "FRESH MILK",
+      unit: "ML",
+      qtyChange: -160,
+      absQty: 160,
+      rawReason: "[VOID] Wrong item prepared",
+      reason: "Wastage: [VOID] Wrong item prepared (Est. ₱15.00)",
+      recordedBy: "Staff"
+    }
+  ];
+
+  const parsedAuditMovements = [
+    {
+      id: "aud-milk-void",
+      timestamp: "2026-12-01T01:18:00Z",
+      action: "INGREDIENT_DEDUCTED",
+      movementType: "OUT",
+      directionLabel: "Stock Out",
+      itemType: "Ingredient",
+      saleId: "sale-drink",
+      ingredientId: "ing-milk",
+      name: "FRESH MILK",
+      unit: "ML",
+      qtyChange: -160,
+      absQty: 160,
+      reason: "POS Order #sale-dri",
+      recordedBy: "Cashier"
+    },
+    {
+      id: "aud-cookie-void",
+      timestamp: "2026-12-01T01:18:10Z",
+      action: "PRODUCT_DEDUCTED",
+      movementType: "OUT",
+      directionLabel: "Stock Out",
+      itemType: "Product",
+      saleId: "sale-cookie",
+      productId: "prod-cookie",
+      name: "Butter Croissant",
+      unit: "pcs",
+      qtyChange: -1,
+      absQty: 1,
+      reason: "POS Order #sale-coo",
+      recordedBy: "Cashier"
+    },
+    {
+      id: "aud-milk-ok",
+      timestamp: "2026-12-01T01:25:00Z",
+      action: "INGREDIENT_DEDUCTED",
+      movementType: "OUT",
+      directionLabel: "Stock Out",
+      itemType: "Ingredient",
+      saleId: "sale-valid",
+      ingredientId: "ing-milk",
+      name: "FRESH MILK",
+      unit: "ML",
+      qtyChange: -120,
+      absQty: 120,
+      reason: "POS Order #sale-val",
+      recordedBy: "Cashier"
+    }
+  ];
+
+  const result = reconcileStockMovementsWithVoids({
+    directWastageMovements,
+    parsedAuditMovements,
+    voidedSalesById
+  });
+
+  // Total 3 rows (not 4): voided milk deduction replaced by wastage row; voided cookie reclassified; valid milk stays OUT.
+  assert.equal(result.length, 3);
+  const outRows = result.filter((m) => m.movementType === "OUT");
+  const wasteRows = result.filter((m) => m.movementType === "WASTAGE");
+  assert.equal(outRows.length, 1);
+  assert.equal(outRows[0].absQty, 120);
+  assert.equal(wasteRows.length, 2);
+  assert.equal(
+    wasteRows.reduce((s, m) => s + m.absQty, 0),
+    161
+  );
+  assert.match(wasteRows.find((w) => w.name === "FRESH MILK").reason, /RCP-1001/);
+  assert.equal(wasteRows.find((w) => w.name === "Butter Croissant").directionLabel, "Void (Wastage)");
 });

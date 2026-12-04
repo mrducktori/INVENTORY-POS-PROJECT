@@ -2,9 +2,15 @@ import { useState, useCallback, useMemo, useEffect } from 'react';
 import { getInventoryStatusReport, getWastageReport } from '../../../api/reportsApi';
 import { getAllProducts } from '../../../api/productsApi';
 import { getAuditLogs } from '../../../api/auditApi';
+import { getSales } from '../../../api/salesApi';
 import { downloadCSV, printReport } from '../utils/reportUtils';
 import { getPeriodDateRange, getManilaDateOnly } from '../../../utils/dateUtils';
 import { escapeHtml } from '../../../utils/escapeHtml';
+import {
+  extractVoidTagAction,
+  getVoidDirectionLabel,
+  reconcileStockMovementsWithVoids
+} from '../utils/stockMovementReconcile';
 
 const STATUS_GROUPS = [
   {
@@ -69,17 +75,20 @@ export const useStockMovementReport = () => {
       // Fetch all stock-related movement actions in single call
       const stockActions = 'RAW_MATERIAL_STOCK_RECEIVED,PRODUCT_STOCK_RECEIVED,INGREDIENT_DEDUCTED,PRODUCT_DEDUCTED,WASTAGE';
 
-      const [ingData, prodData, auditRes, wastageData] = await Promise.all([
+      const [ingData, prodData, auditRes, wastageData, voidedSalesRes] = await Promise.all([
         getInventoryStatusReport(),
         getAllProducts(),
         getAuditLogs({ action: stockActions, start_date: startDate, end_date: endDate, limit: 2000 }),
         getWastageReport(startDate, endDate).catch(() => []),
+        getSales({ status: 'VOIDED' }, 'all', 1).catch(() => []),
       ]);
 
       const ingList = ingData || [];
       const prodList = prodData || [];
       const auditList = auditRes?.data || auditRes || [];
       const wastageList = wastageData || [];
+      const voidedSalesList = Array.isArray(voidedSalesRes) ? voidedSalesRes : (voidedSalesRes?.data || []);
+      const voidedSalesById = new Map(voidedSalesList.map((s) => [String(s.id), s]));
 
       const ingredientMap = {};
       ingList.forEach((i) => { ingredientMap[i.id] = i; });
@@ -132,19 +141,22 @@ export const useStockMovementReport = () => {
         const itemName = ing.name || '—';
         const unit = ing.unit || 'pcs';
         const costStr = w.estimated_cost ? ` (Est. ₱${Number(w.estimated_cost).toFixed(2)})` : '';
+        const voidTag = extractVoidTagAction(w.reason);
 
         return {
           id: `wastage-${w.id}`,
           timestamp: w.created_at,
           action: 'WASTAGE',
           movementType: 'WASTAGE',
-          directionLabel: 'Wastage',
+          directionLabel: voidTag ? getVoidDirectionLabel(voidTag) : 'Wastage',
           itemType: 'Ingredient',
+          ingredientId: w.ingredient_id || null,
           name: itemName,
           unit,
           qtyChange: -Math.abs(qty),
           absQty: Math.abs(qty),
           newStock: null,
+          rawReason: w.reason || '',
           reason: w.reason ? `Wastage: ${w.reason}${costStr}` : `Wastage / Loss${costStr}`,
           recordedBy: w.users?.name || 'Staff',
         };
@@ -233,6 +245,9 @@ export const useStockMovementReport = () => {
           movementType, // 'IN' | 'OUT' | 'WASTAGE'
           directionLabel, // 'Stock In' | 'Stock Out' | 'Wastage'
           itemType, // 'Product' | 'Ingredient'
+          saleId: details.sale_id || null,
+          ingredientId: details.ingredient_id || null,
+          productId: details.product_id || null,
           name: itemName,
           unit,
           qtyChange: qty,
@@ -243,22 +258,11 @@ export const useStockMovementReport = () => {
         };
       });
 
-      // Wastage table records win over duplicate audit-log events.
-      const combined = [...directWastageMovements, ...parsedAuditMovements];
-      const seenWastage = new Set();
-      const finalMovements = [];
-
-      for (const m of combined) {
-        if (m.movementType === 'WASTAGE') {
-          const timeMinute = m.timestamp ? new Date(m.timestamp).toISOString().slice(0, 16) : '';
-          const key = `${timeMinute}_${String(m.name || '').toLowerCase()}_${m.qtyChange}`;
-          if (seenWastage.has(key)) continue;
-          seenWastage.add(key);
-        }
-        finalMovements.push(m);
-      }
-
-      finalMovements.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+      const finalMovements = reconcileStockMovementsWithVoids({
+        directWastageMovements,
+        parsedAuditMovements,
+        voidedSalesById
+      });
 
       setRows(snapshot);
       setMovements(finalMovements);
