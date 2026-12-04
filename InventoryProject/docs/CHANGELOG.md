@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Togglable Base Size (12 oz) & POS Visibility Control - 2026-12-04]
+- **Restored `12 oz` & Added Category-Level POS Size Visibility Toggle (`ProductOptionsModal.jsx`, `ProductOptionsEditor.jsx`, `ModifyProductModal.jsx`, `usePOS.js`, `posService.js`, `posOperationsService.js`, `categorySettings.js`, `products.js`)**:
+  - Removed the hardcoded `12 oz` exclusion filter from `ProductOptionsModal.jsx` and restored `12 oz` to `DEFAULT_SIZES`, so POS and public menu display the base size whenever it is active.
+  - Added `Hide in POS` / `Show in POS` (`is_hidden`) per-size toggle in **Manage Categories → Cup Sizes** (`ProductOptionsEditor.jsx`), synchronized with per-product **Offered in** toggles (`hidden_sizes` / `SizeOfferToggles`), backend `effectiveSizes`, and `calculateCartPricingFromCatalog`.
+  - Labeled the Recipe Configuration base tab explicitly as `Base (<size>)` (e.g. `Base (12 oz)`) in `ModifyProductModal.jsx` when active.
+
 ## [Add-On Suggested Straw Configuration & POS Switcher - 2026-12-04]
 - **Configurable Add-On Straws (`ProductOptionsEditor.jsx`, `CategorySettingsModal.jsx`, `CategoryDefaultsEditor.jsx`, `useManageProducts.js`, `server/routes/categorySettings.js`, `server/routes/products.js`)**:
   - Added optional `suggested_straw_ingredient_id` configuration when creating or inline-editing add-ons in **Products -> Manage Categories** and product option editors, with backend sanitization on category settings and product endpoints.

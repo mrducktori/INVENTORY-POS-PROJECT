@@ -42,6 +42,7 @@ test("effectiveSizes: inherits category, hides toggled-off, never empties withou
   const cat = [{ name: "12 oz" }, { name: "16 oz" }, { name: "22 oz" }];
   assert.deepEqual(pos.effectiveSizes({ sizes: [] }, cat).map((s) => s.name), ["12 oz", "16 oz", "22 oz"]);
   assert.deepEqual(pos.effectiveSizes({ sizes: [], hidden_sizes: ["22 OZ"] }, cat).map((s) => s.name), ["12 oz", "16 oz"]);
+  assert.deepEqual(pos.effectiveSizes({ sizes: [] }, [{ name: "12 oz", is_hidden: true }, { name: "16 oz" }, { name: "22 oz" }]).map((s) => s.name), ["16 oz", "22 oz"]);
   assert.deepEqual(pos.effectiveSizes({ sizes: [{ name: "16 oz" }] }, cat).map((s) => s.name), ["16 oz"]);
   assert.deepEqual(pos.effectiveSizes({ sizes: [{ name: "Large", price_add: 0 }] }, cat).map((s) => s.name), ["Large"]);
   assert.equal(pos.effectiveSizes({ sizes: [], hidden_sizes: ["12 oz", "16 oz", "22 oz"] }, cat).length, 3);

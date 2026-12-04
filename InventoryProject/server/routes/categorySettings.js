@@ -81,7 +81,8 @@ const sanitizeCategorySizes = (sizes) =>
       ingredient_id: sanitizeOptionalId(s.ingredient_id),
       lid_ingredient_id: sanitizeOptionalId(s.lid_ingredient_id),
       straw_ingredient_id: sanitizeOptionalId(s.straw_ingredient_id),
-      dine_in_no_cup: Boolean(s.dine_in_no_cup)
+      dine_in_no_cup: Boolean(s.dine_in_no_cup),
+      is_hidden: Boolean(s.is_hidden)
     }));
 
 const sanitizeCategoryAddOns = (addOns) =>

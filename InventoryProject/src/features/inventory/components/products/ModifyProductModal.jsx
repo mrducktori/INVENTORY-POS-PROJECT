@@ -79,10 +79,17 @@ const ModifyProductModal = ({
 
   // Selected tab: '' = Base. Falls back to Base if the size was removed/renamed.
   const effSizes = getEffectiveSizes(editSizes, categorySettings, editCategory);
+  const rawBaseObj = !isStandaloneNoSize(editHiddenSizes)
+    ? (effSizes.find((s, i) => isBaseSize(effSizes, i)) || null)
+    : null;
+  const baseSizeLabel =
+    rawBaseObj && !rawBaseObj.is_hidden && !editHiddenSizes.includes(rawBaseObj.name)
+      ? `Base (${rawBaseObj.name})`
+      : 'Base';
   // The base size IS the Base tab, so it gets no tab of its own.
   const tabSizes = isStandaloneNoSize(editHiddenSizes)
     ? []
-    : effSizes.filter((s, i) => !editHiddenSizes.includes(s.name) && !isBaseSize(effSizes, i));
+    : effSizes.filter((s, i) => !s?.is_hidden && !editHiddenSizes.includes(s.name) && !isBaseSize(effSizes, i));
   const activeSize = tabSizes.find((s) => s.name === sizeTab) || null;
   const matName = (id) => allIngredients.find((i) => i.id === id)?.name;
   const round3 = (n) => Number(Number(n).toFixed(3));
@@ -309,7 +316,7 @@ const ModifyProductModal = ({
                         onClick={() => { setSizeTab(sz.name); setEditingRecipeId(null); }}
                         className={`px-3.5 py-1.5 rounded-full text-xs font-bold border transition-colors cursor-pointer ${on ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-100'}`}
                       >
-                        {sz.name || 'Base'}
+                        {sz.name || baseSizeLabel}
                       </button>
                     );
                   })}
@@ -330,7 +337,7 @@ const ModifyProductModal = ({
                   </div>
                 ) : (
                   <p className="m-0 text-xs text-gray-600">
-                    <strong className="text-gray-900">Editing: Base</strong> amounts. Switch to a cup size tab above to set exact amounts per cup.
+                    <strong className="text-gray-900">Editing: {baseSizeLabel}</strong> amounts. Switch to a cup size tab above to set exact amounts per cup.
                   </p>
                 )}
               </div>

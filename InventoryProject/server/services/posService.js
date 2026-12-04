@@ -188,7 +188,9 @@ export const effectiveSizes = (product, categorySizes) => {
   }
   const own = Array.isArray(product?.sizes) ? product.sizes : [];
   const all = own.length > 0 ? own : (Array.isArray(categorySizes) ? categorySizes : []);
-  const shown = all.filter((s) => !hidden.has(String(s?.name || "").trim().toLowerCase()));
+  const shown = all.filter(
+    (s) => !s?.is_hidden && !hidden.has(String(s?.name || "").trim().toLowerCase())
+  );
   return shown.length > 0 ? shown : all;
 };
 

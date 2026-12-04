@@ -630,7 +630,7 @@ export const calculateCartPricingFromCatalog = (cart = [], productMap = new Map(
       : (Array.isArray(catSetting?.sizes) ? catSetting.sizes : []);
     const visibleSizes = isStandaloneNoSize
       ? []
-      : baseSizes.filter((s) => !hiddenSet.has(String(s?.name || "").trim().toLowerCase()));
+      : baseSizes.filter((s) => !s?.is_hidden && !hiddenSet.has(String(s?.name || "").trim().toLowerCase()));
     const catalogSizes = isStandaloneNoSize ? [] : (visibleSizes.length > 0 ? visibleSizes : baseSizes);
     const catalogAddons = Array.isArray(product.add_ons) && product.add_ons.length > 0
       ? product.add_ons

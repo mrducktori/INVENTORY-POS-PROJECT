@@ -7,7 +7,7 @@ import {
   resolveRecipeQuantityForSize
 } from "../utils/posStockUtils";
 
-const DEFAULT_SIZES = ["16 oz", "22 oz"];
+const DEFAULT_SIZES = ["12 oz", "16 oz", "22 oz"];
 const DEFAULT_ADDONS = ["Pearl", "Nata", "Jelly", "Pudding", "Whipped Cream", "Extra Espresso"];
 
 const getSizeScaledQty = (recipeRow, cupSize, selectedSizeObj) =>
@@ -34,15 +34,12 @@ const ProductOptionsModal = ({
 
   const sizesList = useMemo(() => {
     if (!optionsAvailability?.hasSizes) return [];
-    const raw =
-      selectedProduct?.sizes?.length > 0
-        ? selectedProduct.sizes.map((s) => s.name)
-        : DEFAULT_SIZES;
-    const filtered = raw.filter((s) => !/^12\s*oz$/i.test(String(s || "").trim()));
-    return filtered.length > 0 ? filtered : raw;
+    return selectedProduct?.sizes?.length > 0
+      ? selectedProduct.sizes.map((s) => s.name)
+      : DEFAULT_SIZES;
   }, [selectedProduct, optionsAvailability?.hasSizes]);
 
-  // Auto-correct cupSize if parent state defaulted to 12 oz, and strip sugar_level
+  // Sync cupSize to the first offered size if the current selection isn't available, and strip sugar_level
   useEffect(() => {
     if (!selectedProduct) return;
     setProductOptions((p) => {

@@ -25,7 +25,7 @@ const SizeOfferToggles = ({ sizes = [], hiddenSizes = [], onChange, categoryName
     const nextHidden = isCurrentlyOn
       ? [...cleanHidden, sizeName]
       : cleanHidden.filter((n) => n !== sizeName);
-    const remainingVisible = sizes.filter((s) => !nextHidden.includes(s.name)).length;
+    const remainingVisible = sizes.filter((s) => !s?.is_hidden && !nextHidden.includes(s.name)).length;
     if (remainingVisible === 0) {
       onChange([NO_SIZE_SENTINEL, ...sizes.map((s) => s.name)]);
     } else {
@@ -47,16 +47,26 @@ const SizeOfferToggles = ({ sizes = [], hiddenSizes = [], onChange, categoryName
       {sizes.length > 0 ? (
         <div className="flex flex-wrap gap-1.5">
           {sizes.map((sz, idx) => {
-            const on = !standalone && !cleanHidden.includes(sz.name);
+            const catHidden = Boolean(sz?.is_hidden);
+            const on = !standalone && !catHidden && !cleanHidden.includes(sz.name);
             return (
               <button
                 key={`${sz.name}-${idx}`}
                 type="button"
+                disabled={catHidden}
+                title={catHidden ? 'Hidden category-wide in Manage Categories' : undefined}
                 onClick={() => handleToggleSize(sz.name)}
-                className={`px-3 py-1.5 rounded-full text-xs font-bold border transition-colors cursor-pointer ${on ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-400 border-gray-300 line-through hover:bg-gray-100'}`}
+                className={`px-3 py-1.5 rounded-full text-xs font-bold border transition-colors ${
+                  catHidden
+                    ? 'bg-gray-100 text-gray-400 border-gray-200 line-through cursor-not-allowed'
+                    : on
+                    ? 'bg-gray-900 text-white border-gray-900 cursor-pointer'
+                    : 'bg-white text-gray-400 border-gray-300 line-through hover:bg-gray-100 cursor-pointer'
+                }`}
               >
                 {sz.name}
                 {isBaseSize(sizes, idx) && <span className="ml-1.5 text-[10px] uppercase opacity-80">Base</span>}
+                {catHidden && <span className="ml-1 text-[10px] opacity-75">(Hidden)</span>}
               </button>
             );
           })}
@@ -105,7 +115,8 @@ const ProductOptionsEditor = ({
     lid_ingredient_id: '',
     straw_ingredient_id: '',
     recipe_multiplier: '1',
-    dine_in_no_cup: false
+    dine_in_no_cup: false,
+    is_hidden: false
   });
 
   const [newAddOn, setNewAddOn] = useState({
@@ -121,6 +132,7 @@ const ProductOptionsEditor = ({
   const [editingAddOnIdx, setEditingAddOnIdx] = useState(null);
 
   const hasBase = sizes.some((s) => s.is_base);
+  const visibleSizesCount = sizes.filter((s) => !s?.is_hidden).length;
   const getIngName = (id) => {
     if (!id) return '-';
     return allIngredients.find((ing) => ing.id === id)?.name || '-';
@@ -133,7 +145,8 @@ const ProductOptionsEditor = ({
       name: newSize.name.trim(),
       price_add: newSize.price_add === '' ? 0 : newSize.price_add,
       recipe_multiplier: newSize.recipe_multiplier === '' ? 1 : newSize.recipe_multiplier,
-      dine_in_no_cup: Boolean(newSize.dine_in_no_cup)
+      dine_in_no_cup: Boolean(newSize.dine_in_no_cup),
+      is_hidden: Boolean(newSize.is_hidden)
     });
     if (ok !== false) {
       setNewSize({
@@ -143,7 +156,8 @@ const ProductOptionsEditor = ({
         lid_ingredient_id: '',
         straw_ingredient_id: '',
         recipe_multiplier: '1',
-        dine_in_no_cup: false
+        dine_in_no_cup: false,
+        is_hidden: false
       });
     }
   };
@@ -194,6 +208,11 @@ const ProductOptionsEditor = ({
                             Dine-In: No Cup
                           </span>
                         )}
+                        {sz.is_hidden && (
+                          <span className="text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
+                            Hidden in POS
+                          </span>
+                        )}
                       </div>
                       <div className="text-[11px] text-gray-500 mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
                         <span>Cup: <strong className="text-gray-700">{getIngName(sz.ingredient_id)}</strong></span>
@@ -229,6 +248,29 @@ const ProductOptionsEditor = ({
                           className="px-2 py-1 text-[11px] font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded cursor-pointer border-none"
                         >
                           Set as base
+                        </button>
+                      )}
+                      {typeof onUpdateSize === 'function' && (
+                        <button
+                          type="button"
+                          disabled={!sz.is_hidden && visibleSizesCount <= 1}
+                          title={
+                            !sz.is_hidden && visibleSizesCount <= 1
+                              ? 'At least one size must stay visible in POS'
+                              : sz.is_hidden
+                              ? 'Show this size on POS orders'
+                              : 'Hide this size from POS orders'
+                          }
+                          onClick={() => onUpdateSize(idx, { is_hidden: !sz.is_hidden })}
+                          className={`px-2 py-1 text-[11px] font-bold rounded border-none transition-colors ${
+                            !sz.is_hidden && visibleSizesCount <= 1
+                              ? 'text-gray-400 bg-gray-100 cursor-not-allowed'
+                              : sz.is_hidden
+                              ? 'text-emerald-800 bg-emerald-50 hover:bg-emerald-100 cursor-pointer'
+                              : 'text-amber-800 bg-amber-50 hover:bg-amber-100 cursor-pointer'
+                          }`}
+                        >
+                          {sz.is_hidden ? 'Show in POS' : 'Hide in POS'}
                         </button>
                       )}
                       {typeof onUpdateSize === 'function' && (

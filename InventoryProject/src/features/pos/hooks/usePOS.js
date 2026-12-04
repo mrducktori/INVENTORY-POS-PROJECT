@@ -321,12 +321,17 @@ export const usePOS = () => {
 
       if (isStandalone) {
         virtualProduct.sizes = [];
-      } else if (catSettings) {
-        if (catSettings.sizes && catSettings.sizes.length > 0 && virtualProduct.sizes.length === 0) {
-          const filteredCat = catSettings.sizes.filter(
-            (s) => !hiddenSet.has(String(s?.name || "").trim().toLowerCase())
+      } else {
+        const own = Array.isArray(virtualProduct.sizes) ? virtualProduct.sizes : [];
+        const baseList =
+          own.length > 0
+            ? own
+            : (Array.isArray(catSettings?.sizes) ? catSettings.sizes : []);
+        if (baseList.length > 0) {
+          const filtered = baseList.filter(
+            (s) => !s?.is_hidden && !hiddenSet.has(String(s?.name || "").trim().toLowerCase())
           );
-          virtualProduct.sizes = filteredCat.length > 0 ? filteredCat : [...catSettings.sizes];
+          virtualProduct.sizes = filtered.length > 0 ? filtered : [...baseList];
         }
       }
       if (catSettings?.add_ons && catSettings.add_ons.length > 0) {

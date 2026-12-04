@@ -166,7 +166,8 @@ export const useManageProducts = () => {
         ingredient_id: sizeObj.ingredient_id || null,
         lid_ingredient_id: sizeObj.lid_ingredient_id || null,
         straw_ingredient_id: sizeObj.straw_ingredient_id || null,
-        dine_in_no_cup: Boolean(sizeObj.dine_in_no_cup)
+        dine_in_no_cup: Boolean(sizeObj.dine_in_no_cup),
+        is_hidden: Boolean(sizeObj.is_hidden)
       }
     };
   };

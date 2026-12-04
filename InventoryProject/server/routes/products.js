@@ -132,7 +132,8 @@ const validateProductInput = (body, { isUpdate = false } = {}) => {
         ingredient_id: s.ingredient_id || null,
         lid_ingredient_id: s.lid_ingredient_id || null,
         straw_ingredient_id: s.straw_ingredient_id || null,
-        dine_in_no_cup: Boolean(s.dine_in_no_cup)
+        dine_in_no_cup: Boolean(s.dine_in_no_cup),
+        is_hidden: Boolean(s.is_hidden)
       };
     });
   } else {
