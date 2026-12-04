@@ -235,7 +235,6 @@ const DemandForecasting = ({ onOrderToPO = null }) => {
           onRefreshForecast={handleRefreshForecast}
           longRange={longRange}
           onToggleLongRange={handleToggleLongRange}
-          onOrderProductPO={handleOrderProductPO}
         />
       )}
 

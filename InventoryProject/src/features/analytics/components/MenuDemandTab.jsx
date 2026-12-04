@@ -124,7 +124,6 @@ const MenuDemandTab = ({
   onRefreshForecast,
   longRange,
   onToggleLongRange,
-  onOrderProductPO,
 }) => {
   const valueKey = longRange ? 'nextHorizon' : 'next7';
   const periodLabel = longRange ? `next ${forecast?.horizonDays || 56} days` : 'next 7 days';
@@ -307,15 +306,6 @@ const MenuDemandTab = ({
                       <td className="py-3.5 px-4 text-zinc-600 min-w-[240px] max-w-xs">{item.insight}</td>
                       <td className="py-3.5 px-4 text-right whitespace-nowrap">
                         <div className="inline-flex items-center justify-end gap-1.5">
-                          {(item.stockPlan?.available_suppliers || []).length > 0 && (item.stockPlan?.suggested_order_qty > 0 || item.stockPlan?.alert) && typeof onOrderProductPO === 'function' && (
-                            <button
-                              type="button"
-                              onClick={() => onOrderProductPO(item)}
-                              className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-black text-white text-xs font-semibold transition-colors cursor-pointer"
-                            >
-                              Order
-                            </button>
-                          )}
                           <button
                             type="button"
                             onClick={() => onOpenDetail(item)}

@@ -447,13 +447,6 @@ const ProductRestockTab = ({
                                 Order
                               </button>
                             )}
-                            <button
-                              type="button"
-                              onClick={() => onOpenForecastDetail(item.product_id)}
-                              className="px-2.5 py-1.5 rounded-lg bg-zinc-100 hover:bg-zinc-200 text-zinc-800 text-xs font-semibold transition-colors cursor-pointer"
-                            >
-                              See charts
-                            </button>
                           </div>
                         </td>
                       </tr>
