@@ -19,4 +19,6 @@ services:
       - key: CLIENT_URL
         sync: false
       - key: GEMINI_API_KEY
+        sync: flse
+        key: GEMINI_API_KEY_BACKUP
         sync: false
