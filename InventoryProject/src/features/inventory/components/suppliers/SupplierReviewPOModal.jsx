@@ -1,6 +1,6 @@
 import { formatQty, formatCurrency } from '../../../analytics/utils/forecastUtils';
 import React, { useState, useEffect } from 'react';
-import { formatDisplayDate, getManilaDateOnly, addDaysManila } from '../../../../utils/dateUtils';
+import { formatDisplayDateWithTime, getManilaDateOnly, addDaysManila } from '../../../../utils/dateUtils';
 
 const SupplierReviewPOModal = ({ isOpen, onClose, order, onSubmit }) => {
   const [itemsState, setItemsState] = useState({});
@@ -126,7 +126,7 @@ const SupplierReviewPOModal = ({ isOpen, onClose, order, onSubmit }) => {
             </h2>
             <p className="text-xs text-zinc-300 mt-1 mb-0">
               Requested delivery date by shop:{' '}
-              <span className="font-bold text-white underline">{formatDisplayDate(order.expected_date)}</span>
+              <span className="font-bold text-white underline">{formatDisplayDateWithTime(order.expected_date, order.expected_time)}</span>
             </p>
           </div>
 

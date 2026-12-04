@@ -370,17 +370,21 @@ export const getSugarScaleMultiplier = (modifiers, ingredient) => {
 };
 
 // noLid / noStraw: the cashier chose to serve this drink without them.
-export const resolvePackagingIngredientIds = (cupSizeObj, orderType = "DINE_IN", { noLid = false, noStraw = false } = {}) => {
-  if (!cupSizeObj) return [];
+// strawOverrideId: optional ingredient_id chosen by the cashier (e.g. an add-on's suggested straw).
+export const resolvePackagingIngredientIds = (cupSizeObj, orderType = "DINE_IN", { noLid = false, noStraw = false, strawOverrideId = null } = {}) => {
+  if (!cupSizeObj && !strawOverrideId) return [];
   const normalizedType = normalizeOrderType(orderType);
   const items = [];
   const dineIn = normalizedType === "DINE_IN";
-  if (!(dineIn && cupSizeObj.dine_in_no_cup) && cupSizeObj.ingredient_id) {
-    items.push({ ingredient_id: cupSizeObj.ingredient_id, label: "cup" });
+  if (cupSizeObj) {
+    if (!(dineIn && cupSizeObj.dine_in_no_cup) && cupSizeObj.ingredient_id) {
+      items.push({ ingredient_id: cupSizeObj.ingredient_id, label: "cup" });
+    }
+    // The cafe lids every drink, dine-in included; straws only go with take-out and delivery.
+    if (!noLid && cupSizeObj.lid_ingredient_id) items.push({ ingredient_id: cupSizeObj.lid_ingredient_id, label: "lid" });
   }
-  // The cafe lids every drink, dine-in included; straws only go with take-out and delivery.
-  if (!noLid && cupSizeObj.lid_ingredient_id) items.push({ ingredient_id: cupSizeObj.lid_ingredient_id, label: "lid" });
-  if (!dineIn && !noStraw && cupSizeObj.straw_ingredient_id) items.push({ ingredient_id: cupSizeObj.straw_ingredient_id, label: "straw" });
+  const effectiveStrawId = strawOverrideId || cupSizeObj?.straw_ingredient_id || null;
+  if (!dineIn && !noStraw && effectiveStrawId) items.push({ ingredient_id: effectiveStrawId, label: "straw" });
   return items;
 };
 
@@ -416,6 +420,7 @@ export const createSale = async ({
         if (item.cup_size_obj?.ingredient_id) ids.push(item.cup_size_obj.ingredient_id);
         if (item.cup_size_obj?.lid_ingredient_id) ids.push(item.cup_size_obj.lid_ingredient_id);
         if (item.cup_size_obj?.straw_ingredient_id) ids.push(item.cup_size_obj.straw_ingredient_id);
+        if (item.modifiers?.straw_ingredient_id) ids.push(item.modifiers.straw_ingredient_id);
         if (Array.isArray(item.add_ons)) {
           item.add_ons.forEach(ao => {
             if (ao?.ingredient_id) ids.push(ao.ingredient_id);
@@ -526,12 +531,16 @@ export const createSale = async ({
       }
 
       // Cup, lid and straw packaging for this order type.
-      if (item.cup_size_obj) {
-        const pkgTargets = resolvePackagingIngredientIds(item.cup_size_obj, normalizedOrderType, { noLid: item.modifiers?.no_lid === true, noStraw: item.modifiers?.no_straw === true });
+      if (item.cup_size_obj || (item.modifiers?.straw_ingredient_id && item.modifiers?.no_straw !== true)) {
+        const pkgTargets = resolvePackagingIngredientIds(item.cup_size_obj, normalizedOrderType, {
+          noLid: item.modifiers?.no_lid === true,
+          noStraw: item.modifiers?.no_straw === true,
+          strawOverrideId: item.modifiers?.straw_ingredient_id || null
+        });
         for (const pkg of pkgTargets) {
           const ingData = ingredientMap.get(pkg.ingredient_id);
           if (!ingData) {
-            insufficient.push(`${product.name} (Missing ${pkg.label} ingredient for ${item.cup_size_obj.name || item.cup_size || 'cup size'})`);
+            insufficient.push(`${product.name} (Missing ${pkg.label} ingredient for ${item.cup_size_obj?.name || item.cup_size || 'cup size'})`);
           } else {
             const totalDeduction = 1 * item.qty;
             if (!requiredIngredients[pkg.ingredient_id]) {
@@ -650,6 +659,10 @@ export const createSale = async ({
     if (item.modifiers?.ice_level) modParts.push(String(item.modifiers.ice_level).trim());
     if (item.modifiers?.no_lid === true) modParts.push("No lid");
     if (item.modifiers?.no_straw === true) modParts.push("No straw");
+    else if (normalizedOrderType !== "DINE_IN" && item.modifiers?.straw_ingredient_id) {
+      const strawLabel = item.modifiers.straw_name || ingredientMap.get(item.modifiers.straw_ingredient_id)?.name || null;
+      if (strawLabel) modParts.push(`Straw: ${strawLabel}`);
+    }
     if (item.modifiers?.note) modParts.push(String(item.modifiers.note).trim());
     const modStr = modParts.join(", ");
     const rawItemNote = String(item.notes || "").trim();

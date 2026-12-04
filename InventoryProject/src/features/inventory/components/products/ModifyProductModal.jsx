@@ -40,6 +40,7 @@ const ModifyProductModal = ({
   onUpdateSize,
   onAddAddOn,
   onRemoveAddOn,
+  onUpdateAddOn,
   onUpdateProduct,
   recipe,
   allIngredients,
@@ -279,6 +280,7 @@ const ModifyProductModal = ({
               addOns={editAddOns}
               onAddAddOn={onAddAddOn}
               onRemoveAddOn={onRemoveAddOn}
+              onUpdateAddOn={onUpdateAddOn}
             />
           </div>
 

@@ -556,6 +556,56 @@ export const updatePosSettings = async (payload, actingUser) => {
 };
 
 /**
+ * Validated per-item modifier resolution: ensures any cashier-selected straw override is
+ * actually allowed by the size default or one of the item's selected add-ons' suggested straws.
+ */
+const resolveValidatedItemModifiers = (item, productName, catalogSizeObj, catalogAddOnsForItem = [], catSetting = null) => {
+  const rawMods = item?.modifiers && typeof item.modifiers === "object" && !Array.isArray(item.modifiers)
+    ? item.modifiers
+    : null;
+  if (!rawMods) return rawMods;
+
+  const { straw_ingredient_id: rawStrawId, straw_name: _ignoredClientName, ...rest } = rawMods;
+  if (rawMods.no_straw === true) {
+    return rest;
+  }
+  const requestedStrawId = rawStrawId !== undefined && rawStrawId !== null ? String(rawStrawId).trim() : "";
+  if (!requestedStrawId) {
+    return rest;
+  }
+
+  const defaultStrawId = catalogSizeObj?.straw_ingredient_id ? String(catalogSizeObj.straw_ingredient_id).trim() : null;
+  const allowedStraws = new Set();
+  if (defaultStrawId) allowedStraws.add(defaultStrawId);
+
+  const catAddOns = Array.isArray(catSetting?.add_ons) ? catSetting.add_ons : [];
+  for (const ao of catalogAddOnsForItem) {
+    const directSuggested = ao?.suggested_straw_ingredient_id;
+    let suggestedId = directSuggested;
+    if (!suggestedId && ao?.name) {
+      const catMatch = catAddOns.find(
+        (ca) => String(ca?.name || "").trim().toLowerCase() === String(ao.name).trim().toLowerCase()
+      );
+      suggestedId = catMatch?.suggested_straw_ingredient_id || null;
+    }
+    if (suggestedId) allowedStraws.add(String(suggestedId).trim());
+  }
+
+  if (!allowedStraws.has(requestedStrawId)) {
+    throw createHttpError(400, `Selected straw option is not valid for ${productName || "this item"}.`);
+  }
+
+  if (defaultStrawId && requestedStrawId === defaultStrawId) {
+    return rest;
+  }
+
+  return {
+    ...rest,
+    straw_ingredient_id: requestedStrawId
+  };
+};
+
+/**
  * Pure authoritative pricing calculator from catalog maps (testable without DB).
  */
 export const calculateCartPricingFromCatalog = (cart = [], productMap = new Map(), categorySettingsMap = new Map()) => {
@@ -628,6 +678,14 @@ export const calculateCartPricingFromCatalog = (cart = [], productMap = new Map(
       }
     }
 
+    const validatedModifiers = resolveValidatedItemModifiers(
+      item,
+      product.name,
+      catalogSizeObj,
+      catalogAddOnsForItem,
+      catSetting
+    );
+
     // Client item.discount_percent is ignored; discounts come only from server-configured types.
     const netUnitPrice = round2(unitPrice);
     const lineTotal = round2(netUnitPrice * qty);
@@ -639,7 +697,8 @@ export const calculateCartPricingFromCatalog = (cart = [], productMap = new Map(
       unit_price: netUnitPrice,
       line_total: lineTotal,
       cup_size_obj: catalogSizeObj,
-      add_ons: catalogAddOnsForItem
+      add_ons: catalogAddOnsForItem,
+      ...(validatedModifiers !== undefined ? { modifiers: validatedModifiers } : {})
     });
   }
 
@@ -683,7 +742,28 @@ export const computeAuthoritativeSubtotal = async (cart = []) => {
     (catSettings || []).map((c) => [normalizeCategoryKey(c.category), c])
   );
 
-  return calculateCartPricingFromCatalog(cart, productMap, categorySettingsMap);
+  const pricing = calculateCartPricingFromCatalog(cart, productMap, categorySettingsMap);
+  const strawIds = [
+    ...new Set(
+      pricing.itemPrices
+        .map((ip) => ip.modifiers?.straw_ingredient_id)
+        .filter(Boolean)
+    )
+  ];
+  if (strawIds.length > 0) {
+    const { data: strawRows } = await supabase
+      .from("ingredients")
+      .select("id, name")
+      .in("id", strawIds);
+    const strawNameMap = new Map((strawRows || []).map((r) => [String(r.id), r.name]));
+    for (const ip of pricing.itemPrices) {
+      const sid = ip.modifiers?.straw_ingredient_id;
+      if (sid && strawNameMap.has(String(sid))) {
+        ip.modifiers = { ...ip.modifiers, straw_name: strawNameMap.get(String(sid)) };
+      }
+    }
+  }
+  return pricing;
 };
 
 /**
@@ -1056,6 +1136,8 @@ export const hashCheckoutPayload = (body = {}) => {
       id: i?.id,
       qty: i?.qty,
       size: i?.cup_size || i?.cup_size_obj?.name || null,
+      straw: i?.modifiers?.no_straw ? "__NO_STRAW__" : (i?.modifiers?.straw_ingredient_id || null),
+      no_lid: Boolean(i?.modifiers?.no_lid),
       add_ons: (Array.isArray(i?.add_ons) ? i.add_ons : [])
         .map((a) => [a?.id ?? a?.name ?? null, Number(a?.customer_qty ?? a?.quantity ?? 1)])
         .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))
@@ -1598,10 +1680,11 @@ export const voidOrRefundSale = async ({
       : null;
 
     const modifiers = parseModifiersFromItem(si);
-    if (cupSizeObj) {
+    if (cupSizeObj || (modifiers?.straw_ingredient_id && modifiers?.no_straw !== true)) {
       for (const pkg of resolvePackagingIngredientIds(cupSizeObj, orderType, {
         noLid: modifiers?.no_lid === true,
-        noStraw: modifiers?.no_straw === true
+        noStraw: modifiers?.no_straw === true,
+        strawOverrideId: modifiers?.straw_ingredient_id || null
       })) {
         ingredientAmounts[pkg.ingredient_id] = (ingredientAmounts[pkg.ingredient_id] || 0) + itemQty;
       }

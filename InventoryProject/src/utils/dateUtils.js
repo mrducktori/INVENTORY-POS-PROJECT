@@ -96,6 +96,30 @@ export const formatDisplayDateTime = (dateStr) => {
 };
 
 /**
+ * Formats an optional 24h HH:MM time string (e.g. "14:30") into "2:30 PM".
+ */
+export const formatDisplayTime = (timeStr) => {
+  if (!timeStr) return '';
+  const m = String(timeStr).trim().match(/^([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$/);
+  if (!m) return '';
+  const hours24 = Number(m[1]);
+  const mins = m[2];
+  const period = hours24 >= 12 ? 'PM' : 'AM';
+  const hours12 = hours24 % 12 || 12;
+  return `${hours12}:${mins} ${period}`;
+};
+
+/**
+ * Formats a YYYY-MM-DD date with an optional stored HH:MM time without inventing 8:00 AM.
+ */
+export const formatDisplayDateWithTime = (dateStr, timeStr = null) => {
+  const datePart = formatDisplayDate(dateStr);
+  if (!dateStr || datePart === '—') return datePart;
+  const timePart = formatDisplayTime(timeStr);
+  return timePart ? `${datePart}, ${timePart}` : datePart;
+};
+
+/**
  * Checks if a YYYY-MM-DD or ISO date string is strictly before Manila today
  */
 export const isDatePast = (dateStr) => {

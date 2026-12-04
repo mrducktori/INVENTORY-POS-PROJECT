@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { getManilaDateOnly, formatDisplayDate, isDatePast, getDaysOverdue } from '../../../../utils/dateUtils';
+import { getManilaDateOnly, formatDisplayDateWithTime, isDatePast, getDaysOverdue } from '../../../../utils/dateUtils';
 import InfoTip from '../../../../components/shared/InfoTip';
 
 const RESCHEDULE_REASONS = [
@@ -17,6 +17,7 @@ const ReschedulePOModal = ({ po, onClose, onSubmit, loading = false }) => {
   const daysOverdue = po?.days_overdue || getDaysOverdue(currentExpected);
 
   const [newDate, setNewDate] = useState('');
+  const [newTime, setNewTime] = useState(() => po?.expected_time || '09:00');
   const [selectedReason, setSelectedReason] = useState(RESCHEDULE_REASONS[0]);
   const [notes, setNotes] = useState('');
 
@@ -35,7 +36,7 @@ const ReschedulePOModal = ({ po, onClose, onSubmit, loading = false }) => {
       ? (notes.trim() ? `Other: ${notes.trim()}` : 'Rescheduled')
       : (notes.trim() ? `${selectedReason} - ${notes.trim()}` : selectedReason);
 
-    onSubmit(po.id, newDate, finalReason);
+    onSubmit(po.id, newDate, finalReason, newTime || null);
   };
 
   return (
@@ -74,7 +75,7 @@ const ReschedulePOModal = ({ po, onClose, onSubmit, loading = false }) => {
             <div className="flex items-center justify-between">
               <span className="text-sm font-bold text-zinc-800">{supplierName}</span>
               <span className="text-xs font-semibold text-zinc-600">
-                Current: {currentExpected ? formatDisplayDate(currentExpected) : 'No date set'}
+                Current: {currentExpected ? formatDisplayDateWithTime(currentExpected, po?.expected_time) : 'No date set'}
               </span>
             </div>
             {isOverdue && (
@@ -88,18 +89,32 @@ const ReschedulePOModal = ({ po, onClose, onSubmit, loading = false }) => {
             )}
           </div>
 
-          <div>
-            <label className="block text-xs font-bold text-zinc-700 uppercase tracking-wider mb-1.5">
-              New Expected Delivery Date <span className="text-rose-600">*</span>
-            </label>
-            <input
-              type="date"
-              min={today}
-              value={newDate}
-              onChange={(e) => setNewDate(e.target.value)}
-              className="w-full px-3.5 py-2.5 bg-white border border-zinc-300 rounded-xl text-sm font-semibold text-zinc-800 focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-transparent transition-all cursor-pointer"
-              required
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-zinc-700 uppercase tracking-wider mb-1.5">
+                New Expected Delivery Date <span className="text-rose-600">*</span>
+              </label>
+              <input
+                type="date"
+                min={today}
+                value={newDate}
+                onChange={(e) => setNewDate(e.target.value)}
+                className="w-full px-3.5 py-2.5 bg-white border border-zinc-300 rounded-xl text-sm font-semibold text-zinc-800 focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-transparent transition-all cursor-pointer"
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-zinc-700 uppercase tracking-wider mb-1.5">
+                New Expected Time <span className="text-rose-600">*</span>
+              </label>
+              <input
+                type="time"
+                value={newTime}
+                onChange={(e) => setNewTime(e.target.value)}
+                className="w-full px-3.5 py-2.5 bg-white border border-zinc-300 rounded-xl text-sm font-semibold text-zinc-800 focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-transparent transition-all cursor-pointer"
+                required
+              />
+            </div>
           </div>
 
           <div>

@@ -1,6 +1,6 @@
 import { supabase } from "../config/supabaseClient.js";
 import { logAudit } from "../utils/auditHelper.js";
-import { getManilaDate, getManilaDateOnly } from "../utils/dateUtils.js";
+import { getManilaDate, getManilaDateOnly, parseUTCDate } from "../utils/dateUtils.js";
 import { LIMITS, validateNumberBound, validateTextLength, validatePurchaseUnit } from "../utils/validationHelper.js";
 import { syncIngredientCostFromSuppliers } from "./inventoryService.js";
 import { randomUUID } from "node:crypto";
@@ -8,7 +8,48 @@ import { findSimilarName, normalizeName } from "../utils/stringHelper.js";
 import * as batchService from "./batchService.js";
 
 const PO_EXPIRIES_STORE_KEY = "po_item_expiries_store";
+const PO_SCHEDULE_TIMES_STORE_KEY = "po_schedule_times_store";
 let hasPoItemExpiryCols = null;
+
+export const normalizeExpectedTime = (raw) => {
+  if (raw === undefined || raw === null) return null;
+  const s = String(raw).trim();
+  if (!s) return null;
+  const m = s.match(/^([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$/);
+  if (!m) {
+    throw Object.assign(new Error("expected_time must be a valid HH:MM time."), { status: 400 });
+  }
+  return `${m[1]}:${m[2]}`;
+};
+
+const getPoScheduleTimesMap = async () => {
+  const { data, error } = await supabase
+    .from("cms_content")
+    .select("description")
+    .eq("section_key", PO_SCHEDULE_TIMES_STORE_KEY)
+    .maybeSingle();
+  if (error) throw error;
+  const parsed = JSON.parse(data?.description || "{}");
+  return parsed && typeof parsed === "object" ? parsed : {};
+};
+
+const savePoScheduleTime = async (poId, expectedTime) => {
+  await withPoLock(`store:${PO_SCHEDULE_TIMES_STORE_KEY}`, async () => {
+    const map = await getPoScheduleTimesMap();
+    if (expectedTime) {
+      map[poId] = { expected_time: expectedTime, updated_at: new Date().toISOString() };
+    } else {
+      delete map[poId];
+    }
+    const { error } = await supabase
+      .from("cms_content")
+      .upsert(
+        { section_key: PO_SCHEDULE_TIMES_STORE_KEY, title: "PO Schedule Times", description: JSON.stringify(map) },
+        { onConflict: "section_key" }
+      );
+    if (error) throw error;
+  });
+};
 
 const isMissingPoItemCol = (err) => {
   if (!err) return false;
@@ -72,7 +113,7 @@ export const isPurchaseOrderOverdue = (po, nowMs = Date.now()) => {
   const expectedStr = String(po.expected_date).split("T")[0];
   if (expectedStr >= todayManila) return false;
   if (po.created_at) {
-    const createdMs = new Date(po.created_at).getTime();
+    const createdMs = parseUTCDate(po.created_at)?.getTime();
     if (Number.isFinite(createdMs) && nowMs - createdMs < 24 * 60 * 60 * 1000) {
       return false;
     }
@@ -646,6 +687,7 @@ const enrichPOsWithMetadata = async (pos, preloadedLogs = null) => {
             rescheduleMap[poId].push({
               date: log.created_at,
               new_expected_date: d.expected_date,
+              new_expected_time: d.expected_time || null,
               reason: d.reschedule_reason || d.reason || null
             });
           }
@@ -800,9 +842,10 @@ const getPoSelectColumns = () => `
   )
 `;
 
-const enrichPOsWithIngredientPerishability = (pos = [], metaMap = {}, expiryMap = {}) =>
+const enrichPOsWithIngredientPerishability = (pos = [], metaMap = {}, expiryMap = {}, scheduleMap = {}) =>
   (pos || []).map((po) => ({
     ...po,
+    expected_time: scheduleMap?.[po.id]?.expected_time || null,
     purchase_order_items: (po.purchase_order_items || []).map((item) => {
       const storedExp = expiryMap?.[item.id];
       const resolvedExpiry = item.expiry_date || storedExp?.expiry_date || null;
@@ -836,11 +879,12 @@ const fetchPurchaseOrders = async (supplierId = null) => {
     return query.order("created_at", { ascending: false });
   };
 
-  const [poRes, auditLogs, metaMap, expiryMap] = await Promise.all([
+  const [poRes, auditLogs, metaMap, expiryMap, scheduleMap] = await Promise.all([
     buildQuery(),
     fetchPoAuditLogs(),
     batchService.getPerishabilityMetaMap().catch(() => ({})),
-    getPoItemExpiriesMap().catch(() => ({}))
+    getPoItemExpiriesMap().catch(() => ({})),
+    getPoScheduleTimesMap().catch(() => ({}))
   ]);
 
   let { data, error } = poRes;
@@ -858,7 +902,7 @@ const fetchPurchaseOrders = async (supplierId = null) => {
   const withReceipts = await enrichPOsWithReceiptHistory(data, auditLogs);
   const withProposals = await enrichPOsWithSupplierProposals(withReceipts, auditLogs);
   const withMeta = await enrichPOsWithMetadata(withProposals, auditLogs);
-  return enrichPOsWithIngredientPerishability(withMeta, metaMap, expiryMap);
+  return enrichPOsWithIngredientPerishability(withMeta, metaMap, expiryMap, scheduleMap);
 };
 
 export const getPurchaseOrders = async () => fetchPurchaseOrders(null);
@@ -930,6 +974,7 @@ export const createPurchaseOrder = async (poData) => {
 
   // Sum in integer centavos to avoid float drift.
   const total_amount = validatedItems.reduce((sum, item) => sum + Math.round(item.quantity * item.unit_price * 100), 0) / 100;
+  const expected_time = normalizeExpectedTime(poDetails.expected_time);
   
   // Base PO payload with guaranteed existing columns
   const basePo = {
@@ -991,6 +1036,13 @@ export const createPurchaseOrder = async (poData) => {
   if (itemsError) {
     await supabase.from("purchase_orders").delete().eq("id", po.id); // no orphan PO
     throw itemsError;
+  }
+
+  if (expected_time) {
+    await savePoScheduleTime(po.id, expected_time);
+    po.expected_time = expected_time;
+  } else {
+    po.expected_time = null;
   }
 
   return po;
@@ -1059,7 +1111,9 @@ export const updatePurchaseOrderStatus = (id, status = null, ...rest) => {
   return withPoLock(String(id), () => updatePurchaseOrderStatusUnlocked(id, canonicalStatus, ...rest));
 };
 
-const updatePurchaseOrderStatusUnlocked = async (id, status = null, items_received = [], expected_date = null, reason = null) => {
+const updatePurchaseOrderStatusUnlocked = async (id, status = null, items_received = [], expected_date = null, reason = null, expected_time = undefined) => {
+  const hasExpectedTimeInput = expected_time !== undefined && expected_time !== null;
+  const normalizedExpectedTime = hasExpectedTimeInput ? normalizeExpectedTime(expected_time) : undefined;
   const { data: existingPO, error: existingErr } = await supabase
     .from("purchase_orders")
     .select("id, status")
@@ -1221,6 +1275,10 @@ const updatePurchaseOrderStatusUnlocked = async (id, status = null, items_receiv
     throw result.error;
   }
   data = data || result.data;
+  if (hasExpectedTimeInput) {
+    await savePoScheduleTime(id, normalizedExpectedTime);
+    if (data && typeof data === 'object') data.expected_time = normalizedExpectedTime;
+  }
   if (receiveError) {
     receiveError.message = `${appliedReceipts.length} line(s) were received and saved; the rest failed: ${receiveError.message}`;
     throw receiveError;

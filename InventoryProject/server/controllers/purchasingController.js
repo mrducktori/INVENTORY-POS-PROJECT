@@ -111,6 +111,8 @@ export const createPurchaseOrder = async (req, res) => {
       po_id: data.id,
       supplier_id: data.supplier_id,
       total_amount: data.total_amount,
+      ...(data.expected_date ? { expected_date: data.expected_date } : {}),
+      ...(data.expected_time ? { expected_time: data.expected_time } : {}),
       notes: body.notes || null
     });
 
@@ -123,7 +125,7 @@ export const createPurchaseOrder = async (req, res) => {
 export const updatePurchaseOrderStatus = async (req, res) => {
   try {
     const { id } = req.params;
-    const { status, items_received, expected_date } = req.body;
+    const { status, items_received, expected_date, expected_time } = req.body;
     const rawReason = req.body.declineReason || req.body.decline_reason || req.body.cancellationReason || req.body.cancellation_reason || req.body.reason || req.body.reschedule_reason;
 
     const statusUpper = (status || '').toUpperCase();
@@ -146,7 +148,7 @@ export const updatePurchaseOrderStatus = async (req, res) => {
     const reason = rawReason && typeof rawReason === 'string' ? rawReason.trim() : null;
     const authUserId = req.user.id;
     
-    const data = await purchasingService.updatePurchaseOrderStatus(id, status, items_received, expected_date, reason);
+    const data = await purchasingService.updatePurchaseOrderStatus(id, status, items_received, expected_date, reason, expected_time);
     
     let auditAction = 'PURCHASE_ORDER_STATUS_UPDATED';
     if (statusUpper === 'DECLINED') auditAction = 'SUPPLIER_PO_DECLINED';
@@ -157,6 +159,7 @@ export const updatePurchaseOrderStatus = async (req, res) => {
       po_id: data.id,
       new_status: status || data.status,
       ...(expected_date ? { expected_date } : {}),
+      ...(data.expected_time ? { expected_time: data.expected_time } : {}),
       ...(reason ? { reason } : {})
     });
 
@@ -229,7 +232,7 @@ export const getSupplierOwnOrders = async (req, res) => {
 export const updateSupplierOrderStatus = async (req, res) => {
   try {
     const { id } = req.params;
-    const { status, expected_date } = req.body;
+    const { status, expected_date, expected_time } = req.body;
     const rawReason = req.body.declineReason || req.body.decline_reason || req.body.reason;
 
     // Match the status case-insensitively.
@@ -303,12 +306,17 @@ export const updateSupplierOrderStatus = async (req, res) => {
       await purchasingService.validatePoExpiryDatesBeforeDelivery(id);
     }
 
-    const data = await purchasingService.updatePurchaseOrderStatus(id, matchedStatus, [], expected_date, declineReason);
+    const cleanExpectedTime = expected_time !== undefined && expected_time !== null
+      ? purchasingService.normalizeExpectedTime(expected_time)
+      : undefined;
+    const data = await purchasingService.updatePurchaseOrderStatus(id, matchedStatus, [], expected_date, declineReason, cleanExpectedTime);
 
     await logAudit(matchedStatus.toLowerCase() === 'declined' ? 'SUPPLIER_PO_DECLINED' : 'SUPPLIER_PO_STATUS_UPDATED', req.user.id, {
       po_id: id,
       new_status: matchedStatus,
       supplier_id: userData.supplier_id,
+      ...(expected_date ? { expected_date } : {}),
+      ...(cleanExpectedTime ? { expected_time: cleanExpectedTime } : {}),
       ...(declineReason ? { decline_reason: declineReason, declineReason } : {})
     });
 

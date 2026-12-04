@@ -16,6 +16,7 @@ const AddProductFormSection = ({
   onUpdateFormSize,
   onAddFormAddOn,
   onRemoveFormAddOn,
+  onUpdateFormAddOn,
   onSubmit
 }) => {
   const [showOptionsEditor, setShowOptionsEditor] = useState(false);
@@ -143,6 +144,7 @@ const AddProductFormSection = ({
                   addOns={formData.add_ons || []}
                   onAddAddOn={onAddFormAddOn}
                   onRemoveAddOn={onRemoveFormAddOn}
+                  onUpdateAddOn={onUpdateFormAddOn}
                   hideSizes
                   compact
                 />

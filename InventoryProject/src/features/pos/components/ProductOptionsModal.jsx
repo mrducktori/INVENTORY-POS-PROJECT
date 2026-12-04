@@ -263,7 +263,15 @@ const ProductOptionsModal = ({
                       onClick={() => {
                         setQtyInput(null);
                         setLimitHint("");
-                        setProductOptions((p) => ({ ...p, cupSize: size }));
+                        setProductOptions((p) => {
+                          const nextSizeObj = selectedProduct.sizes?.find((s) => s.name === size) || null;
+                          const prevStrawId = p.modifiers?.straw_ingredient_id;
+                          if (prevStrawId && prevStrawId === (nextSizeObj?.straw_ingredient_id || null)) {
+                            const { straw_ingredient_id: _s, straw_name: _sn, ...restMods } = p.modifiers || {};
+                            return { ...p, cupSize: size, modifiers: restMods };
+                          }
+                          return { ...p, cupSize: size };
+                        });
                       }}
                     >
                       {isSizeOut ? `${size} (Out)` : size}
@@ -301,16 +309,18 @@ const ProductOptionsModal = ({
             </div>
           )}
 
-          {optionsAvailability.hasSizes && [
-            { label: "Lid", field: "lid_ingredient_id", flag: "no_lid", on: "With lid", off: "No lid" },
-            { label: "Straw (take-out & delivery)", field: "straw_ingredient_id", flag: "no_straw", on: "With straw", off: "No straw" }
-          ].map(({ label, field, flag, on, off }) =>
-            selectedProduct.sizes?.find((s) => s.name === productOptions.cupSize)?.[field] ? (
-              <div key={flag} className="mb-6">
-                <label className="block text-sm font-semibold text-gray-800 mb-2">{label}</label>
+          {(() => {
+            const activeSizeObj = optionsAvailability.hasSizes
+              ? (selectedProduct.sizes?.find((s) => s.name === productOptions.cupSize) || null)
+              : null;
+            const mods = productOptions.modifiers || {};
+
+            const lidSection = optionsAvailability.hasSizes && activeSizeObj?.lid_ingredient_id ? (
+              <div key="lid" className="mb-6">
+                <label className="block text-sm font-semibold text-gray-800 mb-2">Lid</label>
                 <div className="flex gap-2">
-                  {[[false, on], [true, off]].map(([omit, text]) => {
-                    const active = Boolean(productOptions.modifiers?.[flag]) === omit;
+                  {[[false, "With lid"], [true, "No lid"]].map(([omit, text]) => {
+                    const active = Boolean(mods.no_lid) === omit;
                     return (
                       <button
                         key={text}
@@ -319,8 +329,8 @@ const ProductOptionsModal = ({
                         onClick={() =>
                           setProductOptions((p) => {
                             const modifiers = { ...(p.modifiers || {}) };
-                            if (omit) modifiers[flag] = true;
-                            else delete modifiers[flag];
+                            if (omit) modifiers.no_lid = true;
+                            else delete modifiers.no_lid;
                             return { ...p, modifiers };
                           })
                         }
@@ -336,8 +346,216 @@ const ProductOptionsModal = ({
                   })}
                 </div>
               </div>
-            ) : null
-          )}
+            ) : null;
+
+            // Collect suggested straws from currently selected add-ons (qty > 0)
+            const defaultStrawId = activeSizeObj?.straw_ingredient_id || null;
+            const defaultStrawIng = defaultStrawId ? ingredientsMap?.[defaultStrawId] : null;
+            const suggestedById = new Map();
+            if (optionsAvailability.hasAddOns) {
+              (selectedProduct.add_ons || []).forEach((ao) => {
+                const qtySelected = Number(productOptions.addOns?.[ao.name]) || 0;
+                const sugId = ao?.suggested_straw_ingredient_id;
+                if (qtySelected <= 0 || !sugId) return;
+                const ing = ingredientsMap?.[sugId] || null;
+                if (!suggestedById.has(sugId)) {
+                  suggestedById.set(sugId, {
+                    id: sugId,
+                    name: ing?.name || "Suggested straw",
+                    usableStock: ing ? parseFloat(ing.usable_stock ?? ing.stock_quantity ?? 0) : null,
+                    addOnNames: []
+                  });
+                }
+                suggestedById.get(sugId).addOnNames.push(ao.name);
+              });
+            }
+
+            const alternateSuggestions = Array.from(suggestedById.values()).filter(
+              (s) => s.id !== defaultStrawId
+            );
+            const showStrawSection =
+              (optionsAvailability.hasSizes && Boolean(defaultStrawId)) ||
+              alternateSuggestions.length > 0;
+
+            if (!showStrawSection) return lidSection;
+
+            const isNoStraw = Boolean(mods.no_straw);
+            const selectedStrawId = isNoStraw
+              ? null
+              : (mods.straw_ingredient_id || defaultStrawId || null);
+
+            const selectStrawChoice = (strawId, strawName = null) => {
+              setProductOptions((p) => {
+                const {
+                  straw_ingredient_id: _prevId,
+                  straw_name: _prevName,
+                  no_straw: _prevNo,
+                  ...rest
+                } = p.modifiers || {};
+                if (strawId === "__NONE__") {
+                  return { ...p, modifiers: { ...rest, no_straw: true } };
+                }
+                if (!strawId || strawId === defaultStrawId) {
+                  return { ...p, modifiers: rest };
+                }
+                return {
+                  ...p,
+                  modifiers: {
+                    ...rest,
+                    straw_ingredient_id: strawId,
+                    ...(strawName ? { straw_name: strawName } : {})
+                  }
+                };
+              });
+            };
+
+            const primarySuggestion = alternateSuggestions[0] || null;
+            const primaryOutOfStock =
+              primarySuggestion &&
+              primarySuggestion.usableStock !== null &&
+              primarySuggestion.usableStock + 1e-9 < (Number(productOptions.qty) || 1);
+            const primarySelected = primarySuggestion && selectedStrawId === primarySuggestion.id;
+
+            return (
+              <>
+                {lidSection}
+                <div className="mb-6">
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <label className="block text-sm font-semibold text-gray-800 m-0">
+                      Straw (take-out &amp; delivery)
+                    </label>
+                    {alternateSuggestions.length > 0 && (
+                      <span className="text-[11px] font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-full">
+                        Add-on suggestion
+                      </span>
+                    )}
+                  </div>
+
+                  {primarySuggestion && (
+                    <div
+                      className={`mb-2.5 px-3 py-2 rounded-xl border flex items-center justify-between gap-2 transition-colors ${
+                        primarySelected
+                          ? "bg-gray-50 border-gray-300"
+                          : "bg-indigo-50/70 border-indigo-200"
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <svg
+                          className={`w-4 h-4 shrink-0 ${primarySelected ? "text-gray-700" : "text-indigo-600"}`}
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth={2}
+                          viewBox="0 0 24 24"
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
+                          />
+                        </svg>
+                        <div className="text-xs text-gray-800 leading-snug truncate">
+                          <span className="text-gray-600">
+                            {primarySuggestion.addOnNames.join(", ")} pairs best with{" "}
+                          </span>
+                          <strong className="font-bold text-gray-900">{primarySuggestion.name}</strong>
+                        </div>
+                      </div>
+                      {!primarySelected && (
+                        <button
+                          type="button"
+                          disabled={primaryOutOfStock}
+                          onClick={() => selectStrawChoice(primarySuggestion.id, primarySuggestion.name)}
+                          className="shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-gray-900 text-white hover:bg-black disabled:bg-gray-200 disabled:text-gray-400 cursor-pointer disabled:cursor-not-allowed border-none transition-colors"
+                        >
+                          {primaryOutOfStock ? "Out of stock" : `Use ${primarySuggestion.name}`}
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {alternateSuggestions.length > 0 ? (
+                    <div className="flex flex-wrap gap-2">
+                      {defaultStrawId && (
+                        <button
+                          type="button"
+                          aria-pressed={!isNoStraw && selectedStrawId === defaultStrawId}
+                          onClick={() => selectStrawChoice(defaultStrawId)}
+                          className={`px-3.5 py-1.5 text-xs font-bold rounded-xl border transition-all cursor-pointer flex items-center gap-1.5 ${
+                            !isNoStraw && selectedStrawId === defaultStrawId
+                              ? "bg-gray-900 text-white border-gray-900 shadow-xs"
+                              : "bg-white text-gray-700 border-gray-300 hover:bg-gray-100"
+                          }`}
+                        >
+                          <span>{defaultStrawIng?.name || "Default straw"}</span>
+                          <span className="text-[10px] opacity-70 uppercase">Default</span>
+                        </button>
+                      )}
+                      {alternateSuggestions.map((sug) => {
+                        const active = !isNoStraw && selectedStrawId === sug.id;
+                        const oos =
+                          sug.usableStock !== null &&
+                          sug.usableStock + 1e-9 < (Number(productOptions.qty) || 1);
+                        return (
+                          <button
+                            key={sug.id}
+                            type="button"
+                            aria-pressed={active}
+                            disabled={oos && !active}
+                            onClick={() => selectStrawChoice(sug.id, sug.name)}
+                            className={`px-3.5 py-1.5 text-xs font-bold rounded-xl border transition-all flex items-center gap-1.5 ${
+                              oos && !active
+                                ? "bg-gray-50 text-gray-400 border-gray-200 cursor-not-allowed"
+                                : active
+                                ? "bg-gray-900 text-white border-gray-900 shadow-xs cursor-pointer"
+                                : "bg-white text-gray-800 border-indigo-300 hover:border-gray-900 cursor-pointer"
+                            }`}
+                          >
+                            <span>{sug.name}</span>
+                            <span className={`text-[10px] uppercase ${active ? "text-gray-300" : "text-indigo-600"}`}>
+                              {oos ? "Out" : "Suggested"}
+                            </span>
+                          </button>
+                        );
+                      })}
+                      <button
+                        type="button"
+                        aria-pressed={isNoStraw}
+                        onClick={() => selectStrawChoice("__NONE__")}
+                        className={`px-3.5 py-1.5 text-xs font-bold rounded-xl border transition-all cursor-pointer ${
+                          isNoStraw
+                            ? "bg-gray-900 text-white border-gray-900 shadow-xs"
+                            : "bg-white text-gray-700 border-gray-300 hover:bg-gray-100"
+                        }`}
+                      >
+                        No straw
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex gap-2">
+                      {[[false, "With straw"], [true, "No straw"]].map(([omit, text]) => {
+                        const active = isNoStraw === omit;
+                        return (
+                          <button
+                            key={text}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => selectStrawChoice(omit ? "__NONE__" : defaultStrawId)}
+                            className={`px-3.5 py-1.5 text-xs font-bold rounded-xl border transition-all cursor-pointer ${
+                              active
+                                ? "bg-gray-900 text-white border-gray-900 shadow-xs"
+                                : "bg-white text-gray-700 border-gray-300 hover:bg-gray-100"
+                            }`}
+                          >
+                            {text}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </>
+            );
+          })()}
 
           {optionsAvailability.hasAddOns && (
             <div className="mb-2">

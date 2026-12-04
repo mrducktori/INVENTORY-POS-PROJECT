@@ -87,14 +87,27 @@ const parseAddOnEntry = (raw) => {
 };
 
 // A drink served without a lid or straw (cashier choice) needs no stock of them.
-const withoutOptedPackaging = (item) =>
-  item?.cup_size_obj
-    ? {
-        ...item.cup_size_obj,
-        ...(item.modifiers?.no_lid === true ? { lid_ingredient_id: null } : {}),
-        ...(item.modifiers?.no_straw === true ? { straw_ingredient_id: null } : {})
-      }
-    : item?.cup_size_obj;
+export const resolveEffectiveStrawId = (cupSizeObj, modifiers = null, orderType = "DINE_IN") => {
+  const normOrderType = String(orderType || "DINE_IN").toUpperCase();
+  if (normOrderType !== "TAKE_OUT" && normOrderType !== "DELIVERY") return null;
+  if (modifiers?.no_straw === true) return null;
+  return modifiers?.straw_ingredient_id || cupSizeObj?.straw_ingredient_id || null;
+};
+
+const withoutOptedPackaging = (item) => {
+  const hasStrawOverride = Boolean(item?.modifiers?.straw_ingredient_id);
+  const base = item?.cup_size_obj || (hasStrawOverride ? {} : null);
+  if (!base) return base;
+  return {
+    ...base,
+    ...(item.modifiers?.no_lid === true ? { lid_ingredient_id: null } : {}),
+    ...(item.modifiers?.no_straw === true
+      ? { straw_ingredient_id: null }
+      : hasStrawOverride
+      ? { straw_ingredient_id: item.modifiers.straw_ingredient_id }
+      : {})
+  };
+};
 
 const accumulatePackagingUsage = (reservedIngredients, cupSizeObj, qty, orderType, ingredientsMap) => {
   if (!cupSizeObj || qty <= 0) return;
@@ -520,17 +533,16 @@ export const getMaxQtyForConfiguredItem = ({
     perUnitMap[cupSizeObj.lid_ingredient_id].perUnit += 1;
   }
 
-  if ((normOrderType === "TAKE_OUT" || normOrderType === "DELIVERY") && !modifiers?.no_straw) {
-    if (cupSizeObj?.straw_ingredient_id) {
-      const strawIng = ingredientsMap[cupSizeObj.straw_ingredient_id];
-      if (!strawIng) {
-        return { stockMax: 0, maxQty: 0, limitingName: "Straw material" };
-      }
-      if (!perUnitMap[cupSizeObj.straw_ingredient_id]) {
-        perUnitMap[cupSizeObj.straw_ingredient_id] = { perUnit: 0, name: strawIng.name };
-      }
-      perUnitMap[cupSizeObj.straw_ingredient_id].perUnit += 1;
+  const effectiveStrawId = resolveEffectiveStrawId(cupSizeObj, modifiers, normOrderType);
+  if (effectiveStrawId) {
+    const strawIng = ingredientsMap[effectiveStrawId];
+    if (!strawIng) {
+      return { stockMax: 0, maxQty: 0, limitingName: "Straw material" };
     }
+    if (!perUnitMap[effectiveStrawId]) {
+      perUnitMap[effectiveStrawId] = { perUnit: 0, name: strawIng.name };
+    }
+    perUnitMap[effectiveStrawId].perUnit += 1;
   }
 
   for (const rawAddon of addOnsList || []) {
@@ -627,7 +639,8 @@ export const getMaxAddOnQty = ({
     otherUsagePerUnit += 1;
   }
   if (cupSizeObj?.lid_ingredient_id === targetIngId && !modifiers?.no_lid) otherUsagePerUnit += 1;
-  if ((normOrderType === "TAKE_OUT" || normOrderType === "DELIVERY") && !modifiers?.no_straw && cupSizeObj?.straw_ingredient_id === targetIngId) {
+  const effectiveStrawId = resolveEffectiveStrawId(cupSizeObj, modifiers, normOrderType);
+  if (effectiveStrawId === targetIngId) {
     otherUsagePerUnit += 1;
   }
 
@@ -695,11 +708,8 @@ export const validateItemsAgainstStock = (
       if (!item.modifiers?.no_lid && item.cup_size_obj?.lid_ingredient_id && !ingredientsMap[item.cup_size_obj.lid_ingredient_id]) {
         issues.push(`${prod.name || item.name} lid material is unavailable`);
       }
-      if (
-        !item.modifiers?.no_straw &&
-        (normOrderType === "TAKE_OUT" || normOrderType === "DELIVERY") &&
-        item.cup_size_obj?.straw_ingredient_id && !ingredientsMap[item.cup_size_obj.straw_ingredient_id]
-      ) {
+      const effectiveStrawId = resolveEffectiveStrawId(item.cup_size_obj, item.modifiers, normOrderType);
+      if (effectiveStrawId && !ingredientsMap[effectiveStrawId]) {
         issues.push(`${prod.name || item.name} straw material is unavailable`);
       }
 

@@ -28,6 +28,7 @@ export const INTERNAL_CMS_KEYS = new Set([
   "pos_store_settings",
   "disabled_features_store",
   "po_item_expiries_store",
+  "po_schedule_times_store",
   "supplier_material_requests_store"
 ]);
 

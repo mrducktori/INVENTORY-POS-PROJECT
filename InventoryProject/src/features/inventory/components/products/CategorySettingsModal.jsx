@@ -267,7 +267,8 @@ const CategorySettingsModal = ({ onClose, allIngredients = [], onCategoriesChang
         ...addonObj,
         name: addonObj.name.trim(),
         price: priceCheck.numericValue,
-        quantity: qtyCheck.numericValue
+        quantity: qtyCheck.numericValue,
+        suggested_straw_ingredient_id: addonObj.suggested_straw_ingredient_id || null
       }
     ]);
     return true;
@@ -275,6 +276,10 @@ const CategorySettingsModal = ({ onClose, allIngredients = [], onCategoriesChang
 
   const handleRemoveAddOn = (index) => {
     setEditAddOns((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const handleUpdateAddOn = (index, patch) => {
+    setEditAddOns((prev) => prev.map((ao, i) => (i === index ? { ...ao, ...patch } : ao)));
   };
 
   const hasPendingRename =
@@ -461,6 +466,7 @@ const CategorySettingsModal = ({ onClose, allIngredients = [], onCategoriesChang
                     editAddOns={editAddOns}
                     onAddAddOn={handleAddAddOn}
                     onRemoveAddOn={handleRemoveAddOn}
+                    onUpdateAddOn={handleUpdateAddOn}
                   />
 
                   <div className="mt-6 flex justify-end items-center gap-3">

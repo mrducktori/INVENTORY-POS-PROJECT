@@ -27,10 +27,36 @@ export const getManilaDateOnly = () => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 };
 
-/** Formats a date for display in Manila time, or an em dash when empty. */
+/** Parses timestamp strings safely (appending Z when Postgres omits offset). */
+export const parseUTCDate = (dateStr) => {
+  if (!dateStr) return null;
+  if (dateStr instanceof Date) return dateStr;
+  let str = String(dateStr).trim();
+  if (str.includes('T') || str.includes(' ')) {
+    const timePart = str.split(/[T ]/)[1];
+    if (timePart && !str.endsWith('Z') && !timePart.includes('+') && !timePart.includes('-')) {
+      str = str.replace(' ', 'T') + 'Z';
+    }
+  }
+  return new Date(str);
+};
+
+/** Formats a date-only or ISO date in Manila time without inventing 8:00 AM on date-only strings. */
 export const formatDisplayDate = (dateStr) => {
   if (!dateStr) return '—';
-  return new Date(dateStr).toLocaleString('en-PH', {
+  const d = parseUTCDate(dateStr);
+  if (!d || Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleDateString('en-PH', {
+    dateStyle: 'medium',
+    timeZone: 'Asia/Manila'
+  });
+};
+
+export const formatDisplayDateTime = (dateStr) => {
+  if (!dateStr) return '—';
+  const d = parseUTCDate(dateStr);
+  if (!d || Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleString('en-PH', {
     dateStyle: 'medium',
     timeStyle: 'short',
     timeZone: 'Asia/Manila'

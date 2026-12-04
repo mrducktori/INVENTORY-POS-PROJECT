@@ -184,7 +184,10 @@ const validateProductInput = (body, { isUpdate = false } = {}) => {
         ...a,
         ...(cleanAddonName !== undefined ? { name: cleanAddonName } : {}),
         price: addonPrice,
-        ...(hasAddonQty ? { quantity: addonQty } : {})
+        ...(hasAddonQty ? { quantity: addonQty } : {}),
+        suggested_straw_ingredient_id: a.suggested_straw_ingredient_id
+          ? String(a.suggested_straw_ingredient_id).trim().slice(0, 64)
+          : null
       };
     });
   } else {

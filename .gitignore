@@ -40,7 +40,7 @@ desktop.ini
 *.sw?
 *.local
 InventoryProject/docs/database/
-
 scratch/test_gemini.js
 .playwright-mcp/
 manual-screenshots/
+InventoryProject/docs/defense/

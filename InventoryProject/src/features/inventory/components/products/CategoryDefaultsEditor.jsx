@@ -12,6 +12,7 @@ const CategoryDefaultsEditor = ({
   editAddOns = [],
   onAddAddOn,
   onRemoveAddOn,
+  onUpdateAddOn,
   onSetBaseSize,
   onMoveSize
 }) => {
@@ -60,6 +61,7 @@ const CategoryDefaultsEditor = ({
         addOns={editAddOns}
         onAddAddOn={onAddAddOn}
         onRemoveAddOn={onRemoveAddOn}
+        onUpdateAddOn={onUpdateAddOn}
         onSetBaseSize={onSetBaseSize}
         onMoveSize={onMoveSize}
       />

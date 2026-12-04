@@ -192,7 +192,8 @@ export const useManageProducts = () => {
         ...addonObj,
         name: String(addonObj.name || '').trim(),
         price: priceCheck.numericValue,
-        quantity: qtyCheck.numericValue
+        quantity: qtyCheck.numericValue,
+        suggested_straw_ingredient_id: addonObj.suggested_straw_ingredient_id || null
       }
     };
   };
@@ -237,6 +238,13 @@ export const useManageProducts = () => {
     setFormData((prev) => ({
       ...prev,
       add_ons: (prev.add_ons || []).filter((_, i) => i !== index)
+    }));
+  };
+
+  const handleUpdateFormAddOn = (index, patch) => {
+    setFormData((prev) => ({
+      ...prev,
+      add_ons: (prev.add_ons || []).map((ao, i) => (i === index ? { ...ao, ...patch } : ao))
     }));
   };
 
@@ -743,6 +751,10 @@ export const useManageProducts = () => {
     setEditAddOns(prev => prev.filter((_, i) => i !== index));
   };
 
+  const handleUpdateEditAddOn = (index, patch) => {
+    setEditAddOns(prev => prev.map((ao, i) => (i === index ? { ...ao, ...patch } : ao)));
+  };
+
   const parseSizeQuantitiesInput = (rawMap) => {
     const clean = {};
     if (!rawMap || typeof rawMap !== 'object') return { valid: true, map: null };
@@ -864,7 +876,7 @@ export const useManageProducts = () => {
     confirmConfig, setConfirmConfig,
     formData, setFormData, handleInputChange, handleImageUpload,
     handleAddFormSize, handleRemoveFormSize, handleUpdateFormSize,
-    handleAddFormAddOn, handleRemoveFormAddOn,
+    handleAddFormAddOn, handleRemoveFormAddOn, handleUpdateFormAddOn,
     selectedProduct, setSelectedProduct,
     recipe, allIngredients,
     newRecipeItem, setNewRecipeItem,
@@ -882,7 +894,7 @@ export const useManageProducts = () => {
     editAddOns, setEditAddOns,
     editHiddenSizes, setEditHiddenSizes,
     handleAddSize, handleRemoveSize, handleUpdateEditSize,
-    handleAddAddOn, handleRemoveAddOn,
+    handleAddAddOn, handleRemoveAddOn, handleUpdateEditAddOn,
     handleReceiveProductStock,
     handleAddProduct,
     handleArchiveToggle,

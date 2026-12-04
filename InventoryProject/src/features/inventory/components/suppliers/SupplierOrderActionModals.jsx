@@ -71,19 +71,31 @@ const SupplierOrderActionModals = ({
             <h3 className="m-0 text-xl md:text-2xl font-bold text-gray-900 mb-2">Postpone Order</h3>
             <p className="m-0 text-sm md:text-base text-gray-600 mb-6 font-medium">Select a new expected delivery date for this order.</p>
             <form onSubmit={onPostponeSubmit} className="flex flex-col gap-5">
-              <div className="flex flex-col gap-2">
-                <label className="text-sm md:text-base font-bold text-gray-700">New Expected Date</label>
-                <input
-                  type="date"
-                  className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-base font-semibold bg-white focus:outline-none focus:ring-2 focus:ring-gray-900 cursor-pointer"
-                  value={postponeModal.date}
-                  onChange={e => setPostponeModal({ ...postponeModal, date: e.target.value })}
-                  min={addDaysManila(getManilaDateOnly(), 1)}
-                  required
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="flex flex-col gap-2">
+                  <label className="text-sm md:text-base font-bold text-gray-700">New Expected Date</label>
+                  <input
+                    type="date"
+                    className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-base font-semibold bg-white focus:outline-none focus:ring-2 focus:ring-gray-900 cursor-pointer"
+                    value={postponeModal.date}
+                    onChange={e => setPostponeModal({ ...postponeModal, date: e.target.value })}
+                    min={addDaysManila(getManilaDateOnly(), 1)}
+                    required
+                  />
+                </div>
+                <div className="flex flex-col gap-2">
+                  <label className="text-sm md:text-base font-bold text-gray-700">New Expected Time</label>
+                  <input
+                    type="time"
+                    className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-base font-semibold bg-white focus:outline-none focus:ring-2 focus:ring-gray-900 cursor-pointer"
+                    value={postponeModal.time || '09:00'}
+                    onChange={e => setPostponeModal({ ...postponeModal, time: e.target.value })}
+                    required
+                  />
+                </div>
               </div>
               <div className="flex justify-end gap-3 mt-4">
-                <button type="button" className="px-5 py-2.5 bg-gray-100 text-gray-700 font-bold text-sm md:text-base uppercase rounded-lg hover:bg-gray-200 transition-colors cursor-pointer" onClick={() => setPostponeModal({ show: false, orderId: null, date: '' })}>Cancel</button>
+                <button type="button" className="px-5 py-2.5 bg-gray-100 text-gray-700 font-bold text-sm md:text-base uppercase rounded-lg hover:bg-gray-200 transition-colors cursor-pointer" onClick={() => setPostponeModal({ show: false, orderId: null, date: '', time: '09:00' })}>Cancel</button>
                 <button type="submit" className="px-5 py-2.5 bg-gray-900 text-white font-bold text-sm md:text-base uppercase rounded-lg hover:bg-black transition-colors cursor-pointer">Postpone</button>
               </div>
             </form>

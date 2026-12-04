@@ -61,6 +61,42 @@ const writeCategoryStationsMap = async (map) => {
 // Writes need the edit permission; 'Products' only lets a user view the page.
 const requireCategoryWriteAccess = [requireFeature('ManageProducts'), requireFeature('ManageProducts.Categories'), requirePermission('ManageProducts')];
 
+const sanitizeOptionalId = (val) => {
+  if (val === undefined || val === null) return null;
+  const s = String(val).trim();
+  return s ? s.slice(0, 64) : null;
+};
+
+const sanitizeCategorySizes = (sizes) =>
+  (Array.isArray(sizes) ? sizes : [])
+    .filter((s) => s && typeof s === 'object' && !Array.isArray(s) && String(s.name || '').trim())
+    .map((s) => ({
+      ...s,
+      name: String(s.name).trim().slice(0, 40),
+      price_add: Number.isFinite(Number(s.price_add)) ? Math.max(0, Number(s.price_add)) : 0,
+      recipe_multiplier:
+        Number.isFinite(Number(s.recipe_multiplier)) && Number(s.recipe_multiplier) > 0
+          ? Number(s.recipe_multiplier)
+          : 1,
+      ingredient_id: sanitizeOptionalId(s.ingredient_id),
+      lid_ingredient_id: sanitizeOptionalId(s.lid_ingredient_id),
+      straw_ingredient_id: sanitizeOptionalId(s.straw_ingredient_id),
+      dine_in_no_cup: Boolean(s.dine_in_no_cup)
+    }));
+
+const sanitizeCategoryAddOns = (addOns) =>
+  (Array.isArray(addOns) ? addOns : [])
+    .filter((a) => a && typeof a === 'object' && !Array.isArray(a) && String(a.name || '').trim())
+    .map((a) => ({
+      ...a,
+      name: String(a.name).trim().slice(0, 40),
+      price: Number.isFinite(Number(a.price)) ? Math.max(0, Number(a.price)) : 0,
+      ingredient_id: sanitizeOptionalId(a.ingredient_id),
+      quantity: Number.isFinite(Number(a.quantity)) ? Math.max(0, Number(a.quantity)) : 0,
+      unit: a.unit ? String(a.unit).trim().toUpperCase().slice(0, 20) : '',
+      suggested_straw_ingredient_id: sanitizeOptionalId(a.suggested_straw_ingredient_id)
+    }));
+
 const normalizeCategoryName = (raw) =>
   String(raw || '').trim().replace(/\s+/g, ' ').toUpperCase();
 
@@ -167,8 +203,8 @@ router.post('/', requireCategoryWriteAccess, async (req, res) => {
       return res.status(409).json({ error: `Category "${name}" already exists.` });
     }
 
-    const cleanSizes = Array.isArray(sizes) ? sizes : [];
-    const cleanAddOns = Array.isArray(add_ons) ? add_ons : [];
+    const cleanSizes = sanitizeCategorySizes(sizes);
+    const cleanAddOns = sanitizeCategoryAddOns(add_ons);
     const resolvedStation = normalizePrepStation(prep_station) || inferDefaultCategoryStation(name, cleanSizes);
 
     const { data, error } = await supabase
@@ -387,8 +423,8 @@ router.put('/:category', requireCategoryWriteAccess, async (req, res) => {
     }
     const name = validation.value;
     const { sizes, add_ons, prep_station } = req.body;
-    const cleanSizes = Array.isArray(sizes) ? sizes : [];
-    const cleanAddOns = Array.isArray(add_ons) ? add_ons : [];
+    const cleanSizes = sanitizeCategorySizes(sizes);
+    const cleanAddOns = sanitizeCategoryAddOns(add_ons);
 
     const upsertPayload = {
       category: name,

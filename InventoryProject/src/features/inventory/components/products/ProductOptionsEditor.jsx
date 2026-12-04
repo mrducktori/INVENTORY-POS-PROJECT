@@ -93,6 +93,7 @@ const ProductOptionsEditor = ({
   addOns = [],
   onAddAddOn,
   onRemoveAddOn,
+  onUpdateAddOn,
   onSetBaseSize,
   onMoveSize,
   hideSizes = false
@@ -112,10 +113,12 @@ const ProductOptionsEditor = ({
     price: '',
     ingredient_id: '',
     quantity: '',
-    unit: ''
+    unit: '',
+    suggested_straw_ingredient_id: ''
   });
 
   const [editingSizeIdx, setEditingSizeIdx] = useState(null);
+  const [editingAddOnIdx, setEditingAddOnIdx] = useState(null);
 
   const hasBase = sizes.some((s) => s.is_base);
   const getIngName = (id) => {
@@ -151,10 +154,11 @@ const ProductOptionsEditor = ({
       ...newAddOn,
       name: newAddOn.name.trim(),
       price: newAddOn.price === '' ? 0 : newAddOn.price,
-      quantity: newAddOn.quantity === '' ? 0 : newAddOn.quantity
+      quantity: newAddOn.quantity === '' ? 0 : newAddOn.quantity,
+      suggested_straw_ingredient_id: newAddOn.suggested_straw_ingredient_id || null
     });
     if (ok !== false) {
-      setNewAddOn({ name: '', price: '', ingredient_id: '', quantity: '', unit: '' });
+      setNewAddOn({ name: '', price: '', ingredient_id: '', quantity: '', unit: '', suggested_straw_ingredient_id: '' });
     }
   };
 
@@ -392,31 +396,110 @@ const ProductOptionsEditor = ({
 
         {addOns.length > 0 ? (
           <div className="divide-y divide-gray-100 border border-gray-200 rounded-lg overflow-hidden">
-            {addOns.map((ao, idx) => (
-              <div key={`${ao.name}-${idx}`} className="p-2.5 flex items-center justify-between gap-2 bg-white hover:bg-gray-50/60">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-xs md:text-sm font-bold text-gray-900">{ao.name}</span>
-                    <span className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
-                      +₱{Number(ao.price || 0).toFixed(2)}
-                    </span>
+            {addOns.map((ao, idx) => {
+              const isEditingAo = editingAddOnIdx === idx;
+              return (
+                <div key={`${ao.name}-${idx}`} className="p-2.5 bg-white hover:bg-gray-50/60">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs md:text-sm font-bold text-gray-900">{ao.name}</span>
+                        <span className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
+                          +₱{Number(ao.price || 0).toFixed(2)}
+                        </span>
+                      </div>
+                      {(ao.ingredient_id || ao.suggested_straw_ingredient_id) && (
+                        <div className="text-[11px] text-gray-500 flex flex-wrap gap-x-3 gap-y-0.5 mt-0.5">
+                          {ao.ingredient_id && (
+                            <span>
+                              Deducts {ao.quantity || 0} {ao.unit || ''} of <strong className="text-gray-700">{getIngName(ao.ingredient_id)}</strong>
+                            </span>
+                          )}
+                          {ao.suggested_straw_ingredient_id && (
+                            <span>
+                              Suggested straw: <strong className="text-gray-700">{getIngName(ao.suggested_straw_ingredient_id)}</strong>
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {typeof onUpdateAddOn === 'function' && (
+                        <button
+                          type="button"
+                          onClick={() => setEditingAddOnIdx(isEditingAo ? null : idx)}
+                          className="px-2 py-1 text-[11px] font-bold text-gray-700 bg-gray-100 hover:bg-gray-200 rounded cursor-pointer border-none"
+                        >
+                          {isEditingAo ? 'Done' : 'Edit'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (editingAddOnIdx === idx) setEditingAddOnIdx(null);
+                          onRemoveAddOn(idx);
+                        }}
+                        className="text-gray-400 hover:text-red-600 transition-colors bg-transparent border-none cursor-pointer p-1"
+                        aria-label={`Remove add-on ${ao.name}`}
+                      >
+                        <RemoveIcon />
+                      </button>
+                    </div>
                   </div>
-                  {ao.ingredient_id && (
-                    <div className="text-[11px] text-gray-500 mt-0.5">
-                      Deducts {ao.quantity || 0} {ao.unit || ''} of <strong className="text-gray-700">{getIngName(ao.ingredient_id)}</strong>
+
+                  {isEditingAo && (
+                    <div className="mt-2.5 pt-2.5 border-t border-gray-100 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div className="flex flex-col gap-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase">Price (₱)</label>
+                        <input
+                          type="number"
+                          min="0"
+                          max="50000"
+                          step="0.01"
+                          value={ao.price ?? 0}
+                          onChange={(e) => onUpdateAddOn(idx, { price: e.target.value === '' ? 0 : parseFloat(e.target.value) || 0 })}
+                          className="px-2.5 py-1.5 border border-gray-300 rounded text-xs font-semibold bg-white"
+                        />
+                      </div>
+                      <div className="flex flex-col gap-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase">Qty Used{ao.unit ? ` (${ao.unit})` : ''}</label>
+                        <input
+                          type="number"
+                          min="0"
+                          max="100000"
+                          step="any"
+                          disabled={!ao.ingredient_id}
+                          value={ao.quantity ?? 0}
+                          onChange={(e) => onUpdateAddOn(idx, { quantity: e.target.value === '' ? 0 : parseFloat(e.target.value) || 0 })}
+                          className="px-2.5 py-1.5 border border-gray-300 rounded text-xs font-semibold bg-white disabled:bg-gray-100 disabled:text-gray-400"
+                        />
+                      </div>
+                      <div className="flex flex-col gap-1 sm:col-span-2">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase">Material Used (Optional)</label>
+                        <SearchableIngredientSelect
+                          ingredients={allIngredients}
+                          value={ao.ingredient_id || ''}
+                          onChange={(id, ing) => onUpdateAddOn(idx, {
+                            ingredient_id: id || null,
+                            unit: id ? (ing?.unit || ao.unit || '').toUpperCase() : ''
+                          })}
+                          placeholder="Search material used..."
+                        />
+                      </div>
+                      <div className="flex flex-col gap-1 sm:col-span-2">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase">Suggested Straw in POS (Optional)</label>
+                        <SearchableIngredientSelect
+                          ingredients={allIngredients}
+                          value={ao.suggested_straw_ingredient_id || ''}
+                          onChange={(id) => onUpdateAddOn(idx, { suggested_straw_ingredient_id: id || null })}
+                          placeholder="Keep size default straw..."
+                        />
+                      </div>
                     </div>
                   )}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onRemoveAddOn(idx)}
-                  className="text-gray-400 hover:text-red-600 transition-colors bg-transparent border-none cursor-pointer p-1"
-                  aria-label={`Remove add-on ${ao.name}`}
-                >
-                  <RemoveIcon />
-                </button>
-              </div>
-            ))}
+              );
+            })}
           </div>
         ) : (
           <p className="text-xs text-gray-500 italic m-0">No add-ons configured yet.</p>
@@ -475,6 +558,16 @@ const ProductOptionsEditor = ({
               </span>
             </div>
           )}
+
+          <div className="flex flex-col gap-1">
+            <label className="text-[10px] font-bold text-gray-600 uppercase tracking-wider">Suggested Straw in POS (Optional)</label>
+            <SearchableIngredientSelect
+              ingredients={allIngredients}
+              value={newAddOn.suggested_straw_ingredient_id}
+              onChange={(id) => setNewAddOn({ ...newAddOn, suggested_straw_ingredient_id: id })}
+              placeholder="Optional suggested straw (e.g. Big Straw)..."
+            />
+          </div>
 
           <button
             type="button"

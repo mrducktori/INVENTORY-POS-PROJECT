@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { getSupplierOwnOrders, updateSupplierOrderStatus, submitSupplierItemResponses, saveSupplierItemExpiries } from '../../../api/purchasingApi';
-import { isDatePast, getDaysOverdue, getManilaDateOnly } from '../../../utils/dateUtils';
+import { isDatePast, getDaysOverdue, getManilaDateOnly, parseUTCDate } from '../../../utils/dateUtils';
 
 export const isPOOverdue = (po) => {
   if (!po) return false;
@@ -8,7 +8,7 @@ export const isPOOverdue = (po) => {
   const isTerminal = ['Received', 'Cancelled', 'Declined', 'DECLINED'].includes(po.status);
   if (isTerminal || !isDatePast(po.expected_date)) return false;
   if (po.created_at) {
-    const createdMs = new Date(po.created_at).getTime();
+    const createdMs = parseUTCDate(po.created_at)?.getTime();
     if (Number.isFinite(createdMs) && Date.now() - createdMs < 24 * 60 * 60 * 1000) return false;
   }
   return true;
@@ -44,7 +44,7 @@ export const useSupplierPortal = () => {
   const [orderPage, setOrderPage] = useState(1);
   const [orderItemsPerPage, setOrderItemsPerPage] = useState(10);
 
-  const [postponeModal, setPostponeModal] = useState({ show: false, orderId: null, date: '' });
+  const [postponeModal, setPostponeModal] = useState({ show: false, orderId: null, date: '', time: '09:00' });
   const [reviewModal, setReviewModal] = useState({ show: false, order: null });
   const [declineModal, setDeclineModal] = useState({ show: false, orderId: null, reason: '' });
 
@@ -84,7 +84,8 @@ export const useSupplierPortal = () => {
 
   const handleStatusChange = useCallback(async (id, newStatus) => {
     if (newStatus === 'Postponed') {
-      setPostponeModal({ show: true, orderId: id, date: '' });
+      const targetOrder = orders.find(o => o.id === id);
+      setPostponeModal({ show: true, orderId: id, date: '', time: targetOrder?.expected_time || '09:00' });
       return;
     }
     if (newStatus === 'Declined') {
@@ -98,7 +99,7 @@ export const useSupplierPortal = () => {
       setError('Failed to update status: ' + err.message);
       setTimeout(() => setError(''), 5000);
     }
-  }, [fetchOrders]);
+  }, [fetchOrders, orders]);
 
   const handleDeclineSubmit = useCallback(async (e) => {
     e.preventDefault();
@@ -121,8 +122,8 @@ export const useSupplierPortal = () => {
     e.preventDefault();
     if (!postponeModal.date) return;
     try {
-      await updateSupplierOrderStatus(postponeModal.orderId, 'Postponed', postponeModal.date);
-      setPostponeModal({ show: false, orderId: null, date: '' });
+      await updateSupplierOrderStatus(postponeModal.orderId, 'Postponed', postponeModal.date, null, postponeModal.time || null);
+      setPostponeModal({ show: false, orderId: null, date: '', time: '09:00' });
       fetchOrders(true);
     } catch (err) {
       setError('Failed to postpone: ' + err.message);

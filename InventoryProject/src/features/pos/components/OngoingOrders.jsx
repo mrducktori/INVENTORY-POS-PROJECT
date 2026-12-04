@@ -77,13 +77,13 @@ const OngoingOrders = ({ orders, stockIssuesByOrderId = {}, onComplete, onCancel
                     <div className="text-[11px] text-gray-500 leading-tight">
                       {item.cup_size}{parseAddons(item.add_ons).length > 0 ? ` + ${parseAddons(item.add_ons).map(addonName).join(', ')}` : ''}
                     </div>
-                    {item.modifiers && (item.modifiers.sugar_level || item.modifiers.ice_level || item.modifiers.no_lid || item.modifiers.no_straw) && (
+                    {item.modifiers && (item.modifiers.sugar_level || item.modifiers.ice_level || item.modifiers.no_lid || item.modifiers.no_straw || item.modifiers.straw_name) && (
                       <div className="text-[11px] text-zinc-500 leading-tight">
                         {[
                           item.modifiers.sugar_level ? `Sugar: ${item.modifiers.sugar_level}` : null,
                           item.modifiers.ice_level || null,
                           item.modifiers.no_lid ? 'No lid' : null,
-                          item.modifiers.no_straw ? 'No straw' : null
+                          item.modifiers.no_straw ? 'No straw' : (item.modifiers.straw_name ? `Straw: ${item.modifiers.straw_name}` : null)
                         ].filter(Boolean).join(' • ')}
                       </div>
                     )}

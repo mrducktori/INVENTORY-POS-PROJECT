@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Add-On Suggested Straw Configuration & POS Switcher - 2026-12-04]
+- **Configurable Add-On Straws (`ProductOptionsEditor.jsx`, `CategorySettingsModal.jsx`, `CategoryDefaultsEditor.jsx`, `useManageProducts.js`, `server/routes/categorySettings.js`, `server/routes/products.js`)**:
+  - Added optional `suggested_straw_ingredient_id` configuration when creating or inline-editing add-ons in **Products -> Manage Categories** and product option editors, with backend sanitization on category settings and product endpoints.
+  - Pre-configured sinker add-ons (`Tapioca Pearls`, `Nata de Coco`, `Coffee Jelly`) in `category_settings` to suggest `BIG STRAW` (`COFFEE`, `FRUIT DRINKS`, `FRAPPE`) and `BOBA STRAWS` (`MILK TEA`).
+- **POS Customizer Straw Suggestion, Validation & Deduction (`ProductOptionsModal.jsx`, `posStockUtils.js`, `usePOS.js`, `Cart.jsx`, `OngoingOrders.jsx`, `receiptPrint.js`, `posController.js`, `posService.js`, `posOperationsService.js`)**:
+  - `ProductOptionsModal.jsx` surfaces an inline suggestion banner and selectable straw buttons (size default vs. add-on suggested straw vs. `No straw`) whenever selected add-ons specify an alternative straw, disables out-of-stock choices, and clears stale overrides when add-ons or cup sizes change.
+  - Updated frontend stock reservation (`withoutOptedPackaging`, `resolveEffectiveStrawId`), backend catalog validation (`resolveValidatedItemModifiers`), packaging stock deduction/void restoration (`resolvePackagingIngredientIds`), and unit tests (`server/test/posStock.test.js`).
+
+## [PO Exact Date & Delivery Time Support + Timestamp Parsing Fix - 2026-12-04]
+- **PO Expected Delivery Time & Date-Only `8:00 AM` Fix (`server/services/purchasingService.js`, `server/controllers/purchasingController.js`, `server/services/cmsService.js`, `src/utils/dateUtils.js`, `server/utils/dateUtils.js`, `PurchaseOrderForm.jsx`, `PurchaseOrders.jsx`, `ReschedulePOModal.jsx`, `SupplierPortal`)**:
+  - Added `expected_time` (`HH:MM`) input on PO creation (`PurchaseOrderForm.jsx`), PO rescheduling (`ReschedulePOModal.jsx`), and supplier postponements (`SupplierOrderActionModals.jsx`), persisted via `po_schedule_times_store` (`INTERNAL_CMS_KEYS`) and formatted cleanly via `formatDisplayDateWithTime()` without inventing `8:00 AM` on legacy date-only POs.
+  - Fixed `SupplierOrderDetailsRow.jsx` and `isPOOverdue()` / `isPurchaseOrderOverdue()` UTC-to-Manila timestamp parsing (`parseUTCDate()`), surfaced `Placed on` / `Received on` timestamps in `PurchaseOrders.jsx` and `SupplierOrdersTable.jsx`, removed `timeStyle: 'short'` from backend `formatDisplayDate()`, and rebuilt `dist/` so the static bundle reflects the `8:00 AM` fix.
+
 ## [Supplier Delivering Expiry Lock & Date-Only Display Fix - 2026-12-01]
 - **Lock Supplier Expiry Editing While Delivering (`SupplierOrderDetailsRow.jsx`, `purchasingService.js`, `supplierTransitions.test.js`)**: Blocked expiry date and lot/batch code edits on both the Supplier Portal UI (`LOCKED_EXPIRY_STATUSES`) and backend `saveSupplierItemExpiries` (`isSupplierExpiryEditable`) once a PO is marked `Delivering` or `In Transit` (alongside `Received`, `Cancelled`, `Declined`).
 - **Removed Bogus `8:00 AM` Time From Date-Only Fields (`src/utils/dateUtils.js`, `RawMaterialStocktakeSection.jsx`)**: Updated `formatDisplayDate()` to render date-only strings (`dateStyle: 'medium'`) in `Asia/Manila` instead of formatting midnight UTC (`00:00Z`) as `8:00 AM`, and switched stocktake session timestamps in `RawMaterialStocktakeSection.jsx` to `formatDisplayDateTime()`.

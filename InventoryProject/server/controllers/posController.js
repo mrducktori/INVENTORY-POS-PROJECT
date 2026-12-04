@@ -82,9 +82,14 @@ export const createSale = async (req, res) => {
             error: `Invalid modifiers format for "${item.name || item.id}".`
           });
         }
-        const { sugar_level, ice_level, note, no_lid, no_straw } = item.modifiers;
+        const { sugar_level, ice_level, note, no_lid, no_straw, straw_ingredient_id } = item.modifiers;
         if ((no_lid !== undefined && typeof no_lid !== "boolean") || (no_straw !== undefined && typeof no_straw !== "boolean")) {
           return res.status(400).json({ error: `Invalid lid or straw option for "${item.name || item.id}".` });
+        }
+        if (straw_ingredient_id !== undefined && straw_ingredient_id !== null && String(straw_ingredient_id).trim() !== "") {
+          if (typeof straw_ingredient_id !== "string" || straw_ingredient_id.trim().length > 64) {
+            return res.status(400).json({ error: `Invalid straw selection for "${item.name || item.id}".` });
+          }
         }
         if (sugar_level !== undefined && sugar_level !== null && String(sugar_level).trim() !== "") {
           if (!ALLOWED_SUGAR_LEVELS.has(String(sugar_level).trim())) {
@@ -167,12 +172,13 @@ export const createSale = async (req, res) => {
         });
         await posOperationsService.assertEwalletReferencesUnused(paymentResult.payments);
 
-        // Price, size and add-on data all come from the server catalog, never the client payload.
+        // Price, size, add-on, and validated modifier data all come from the server catalog, never the client payload.
         const authoritativeCart = cart.map((item, idx) => ({
           ...item,
           price: itemPrices[idx].unit_price,
           cup_size_obj: itemPrices[idx].cup_size_obj,
-          add_ons: itemPrices[idx].add_ons
+          add_ons: itemPrices[idx].add_ons,
+          ...(itemPrices[idx].modifiers !== undefined ? { modifiers: itemPrices[idx].modifiers } : {})
         }));
 
         // Client-supplied packaging is ignored; only server-configured takeout packaging applies.

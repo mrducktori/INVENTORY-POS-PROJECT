@@ -67,11 +67,12 @@ export async function updatePurchaseOrderStatus(id, status, items_received = [],
   });
 }
 
-export async function reschedulePurchaseOrder(id, newExpectedDate, reason = null) {
+export async function reschedulePurchaseOrder(id, newExpectedDate, reason = null, expectedTime = null) {
   return apiCall(`/purchasing/purchase-orders/${id}`, {
     method: "PATCH",
     body: JSON.stringify({
       expected_date: newExpectedDate,
+      ...(expectedTime ? { expected_time: expectedTime } : {}),
       reschedule_reason: reason,
       reason
     })
@@ -91,12 +92,13 @@ export async function getSupplierOwnOrders() {
   });
 }
 
-export async function updateSupplierOrderStatus(id, status, expected_date = null, declineReason = null) {
+export async function updateSupplierOrderStatus(id, status, expected_date = null, declineReason = null, expected_time = null) {
   return apiCall(`/purchasing/my-orders/${id}/status`, {
     method: "PATCH",
     body: JSON.stringify({ 
       status, 
       expected_date, 
+      ...(expected_time ? { expected_time } : {}),
       declineReason, 
       decline_reason: declineReason 
     })

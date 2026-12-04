@@ -29,10 +29,15 @@ const buildCartItemId = (productId, hasSizes, cupSize, hasAddOns, addOnsMap, mod
         .join(",") || "none"
     : "none";
   const sugar = modifiers?.sugar_level ? `-s:${modifiers.sugar_level}` : "";
-  return `${productId}-${sizeKey}-${addOnKey}${sugar}${modifiers?.no_lid ? "-nolid" : ""}${modifiers?.no_straw ? "-nostraw" : ""}`;
+  const straw = modifiers?.no_straw
+    ? "-nostraw"
+    : modifiers?.straw_ingredient_id
+    ? `-st:${modifiers.straw_ingredient_id}`
+    : "";
+  return `${productId}-${sizeKey}-${addOnKey}${sugar}${modifiers?.no_lid ? "-nolid" : ""}${straw}`;
 };
 
-const resolveConfiguredItemDetails = (product, options, categorySettings) => {
+const resolveConfiguredItemDetails = (product, options, categorySettings, ingredientsMap = {}) => {
   const { hasSizes, hasAddOns } = getProductOptionsAvailability(product, categorySettings);
   let finalPrice = parseFloat(product?.price || 0);
   let selectedSizeObj = null;
@@ -65,11 +70,24 @@ const resolveConfiguredItemDetails = (product, options, categorySettings) => {
     });
   }
 
+  const requestedStrawId = !options.modifiers?.no_straw
+    ? (options.modifiers?.straw_ingredient_id || null)
+    : null;
+  const keepStrawOverride = Boolean(
+    requestedStrawId && requestedStrawId !== (selectedSizeObj?.straw_ingredient_id || null)
+  );
+  const strawName = keepStrawOverride
+    ? (options.modifiers?.straw_name || ingredientsMap?.[requestedStrawId]?.name || null)
+    : null;
+
   const normalizedModifiers = (hasSizes || hasAddOns)
     ? {
         ...(options.modifiers?.sugar_level ? { sugar_level: options.modifiers.sugar_level } : {}),
         ...(options.modifiers?.no_lid ? { no_lid: true } : {}),
-        ...(options.modifiers?.no_straw ? { no_straw: true } : {})
+        ...(options.modifiers?.no_straw ? { no_straw: true } : {}),
+        ...(keepStrawOverride
+          ? { straw_ingredient_id: requestedStrawId, ...(strawName ? { straw_name: strawName } : {}) }
+          : {})
       }
     : null;
 
@@ -575,7 +593,8 @@ export const usePOS = () => {
     const { selectedSizeObj, selectedAddonObjs, normalizedModifiers, cartItemId } = resolveConfiguredItemDetails(
       selectedProduct,
       productOptions,
-      categorySettings
+      categorySettings,
+      ingredientsMap
     );
 
     const otherExisting = cart.find(
@@ -722,7 +741,9 @@ export const usePOS = () => {
       modifiers: {
         ...(item.modifiers?.sugar_level ? { sugar_level: item.modifiers.sugar_level } : {}),
         ...(item.modifiers?.no_lid ? { no_lid: true } : {}),
-        ...(item.modifiers?.no_straw ? { no_straw: true } : {})
+        ...(item.modifiers?.no_straw ? { no_straw: true } : {}),
+        ...(item.modifiers?.straw_ingredient_id ? { straw_ingredient_id: item.modifiers.straw_ingredient_id } : {}),
+        ...(item.modifiers?.straw_name ? { straw_name: item.modifiers.straw_name } : {})
       }
     });
     setEditingCartItemId(cartItemId);
@@ -751,7 +772,7 @@ export const usePOS = () => {
     }
 
     const { hasSizes, hasAddOns, finalPrice, selectedSizeObj, selectedAddonObjs, normalizedModifiers, cartItemId } =
-      resolveConfiguredItemDetails(selectedProduct, productOptions, categorySettings);
+      resolveConfiguredItemDetails(selectedProduct, productOptions, categorySettings, ingredientsMap);
 
     const safeQty = Math.min(maxAllowed, Math.max(1, parseInt(productOptions.qty, 10) || 1));
 
@@ -832,7 +853,23 @@ export const usePOS = () => {
       } else {
         newAddOns[addOn] = clampedQty;
       }
-      return { ...prev, addOns: newAddOns };
+
+      let nextModifiers = prev.modifiers;
+      const activeStrawOverride = prev.modifiers?.straw_ingredient_id;
+      if (clampedQty <= 0 && activeStrawOverride) {
+        const remainingSuggestions = new Set(
+          (selectedProduct?.add_ons || [])
+            .filter((a) => (Number(newAddOns[a.name]) || 0) > 0 && a.suggested_straw_ingredient_id)
+            .map((a) => a.suggested_straw_ingredient_id)
+        );
+        const sizeDefaultStraw = selectedSizeObj?.straw_ingredient_id || null;
+        if (!remainingSuggestions.has(activeStrawOverride) && activeStrawOverride !== sizeDefaultStraw) {
+          const { straw_ingredient_id: _s, straw_name: _sn, ...restMods } = prev.modifiers || {};
+          nextModifiers = restMods;
+        }
+      }
+
+      return { ...prev, addOns: newAddOns, modifiers: nextModifiers };
     });
   };
 

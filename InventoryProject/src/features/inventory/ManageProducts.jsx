@@ -34,7 +34,7 @@ const ManageProducts = ({ subTab = null, onSubTabChange = null }) => {
     confirmConfig, setConfirmConfig,
     formData, handleInputChange, handleImageUpload,
     handleAddFormSize, handleRemoveFormSize, handleUpdateFormSize,
-    handleAddFormAddOn, handleRemoveFormAddOn,
+    handleAddFormAddOn, handleRemoveFormAddOn, handleUpdateFormAddOn,
     selectedProduct, setSelectedProduct,
     recipe, allIngredients,
     newRecipeItem, setNewRecipeItem,
@@ -50,7 +50,7 @@ const ManageProducts = ({ subTab = null, onSubTabChange = null }) => {
     editAddOns, setEditAddOns,
     editHiddenSizes, setEditHiddenSizes, categorySettings,
     handleAddSize, handleRemoveSize, handleUpdateEditSize,
-    handleAddAddOn, handleRemoveAddOn,
+    handleAddAddOn, handleRemoveAddOn, handleUpdateEditAddOn,
     handleAddProduct,
     handleArchiveToggle,
     handlePermanentDeleteProduct,
@@ -209,6 +209,7 @@ const ManageProducts = ({ subTab = null, onSubTabChange = null }) => {
             onUpdateFormSize={handleUpdateFormSize}
             onAddFormAddOn={handleAddFormAddOn}
             onRemoveFormAddOn={handleRemoveFormAddOn}
+            onUpdateFormAddOn={handleUpdateFormAddOn}
             onSubmit={handleAddProduct}
           />
 
@@ -304,6 +305,7 @@ const ManageProducts = ({ subTab = null, onSubTabChange = null }) => {
           onUpdateSize={handleUpdateEditSize}
           onAddAddOn={handleAddAddOn}
           onRemoveAddOn={handleRemoveAddOn}
+          onUpdateAddOn={handleUpdateEditAddOn}
           onUpdateProduct={handleUpdateProduct}
           recipe={recipe}
           allIngredients={allIngredients}

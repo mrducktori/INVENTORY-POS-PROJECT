@@ -294,3 +294,114 @@ test("resolveRecipeQuantityForSize uses explicit size_quantities and never auto-
   assert.equal(resolveRecipeQuantityForSize(recipe, "16 oz", { name: "16 oz", recipe_multiplier: 1.5 }), 30);
   assert.equal(resolveRecipeQuantityForSize({ quantity_used: 20 }, "12 oz", { name: "12 oz", recipe_multiplier: 2 }), 20);
 });
+
+test("resolvePackagingIngredientIds honors strawOverrideId for take-out and delivery while respecting noStraw & dine-in", () => {
+  const size = { ingredient_id: "cup", lid_ingredient_id: "lid", straw_ingredient_id: "regular-straw" };
+  assert.deepEqual(
+    pos.resolvePackagingIngredientIds(size, "TAKE_OUT", { strawOverrideId: "big-straw" }),
+    [
+      { ingredient_id: "cup", label: "cup" },
+      { ingredient_id: "lid", label: "lid" },
+      { ingredient_id: "big-straw", label: "straw" }
+    ]
+  );
+  assert.deepEqual(
+    pos.resolvePackagingIngredientIds(size, "DELIVERY", { strawOverrideId: "big-straw" }).find((p) => p.label === "straw"),
+    { ingredient_id: "big-straw", label: "straw" }
+  );
+  assert.deepEqual(
+    pos.resolvePackagingIngredientIds(size, "TAKE_OUT", { noStraw: true, strawOverrideId: "big-straw" }).map((p) => p.label),
+    ["cup", "lid"]
+  );
+  assert.deepEqual(
+    pos.resolvePackagingIngredientIds(size, "DINE_IN", { strawOverrideId: "big-straw" }).map((p) => p.label),
+    ["cup", "lid"]
+  );
+  assert.deepEqual(
+    pos.resolvePackagingIngredientIds({ ingredient_id: "cup" }, "TAKE_OUT", { strawOverrideId: "big-straw" }).map((p) => p.ingredient_id),
+    ["cup", "big-straw"]
+  );
+});
+
+test("calculateCartPricingFromCatalog validates add-on suggested straw overrides", () => {
+  const product = {
+    id: "p-coffee",
+    name: "Iced Latte",
+    category: "COFFEE",
+    price: 120,
+    sizes: [{ name: "16 oz", price_add: 10, ingredient_id: "cup16", straw_ingredient_id: "regular-straw" }],
+    add_ons: []
+  };
+  const catMap = new Map([
+    [
+      "COFFEE",
+      {
+        category: "COFFEE",
+        sizes: product.sizes,
+        add_ons: [
+          {
+            name: "Tapioca Pearls",
+            price: 15,
+            ingredient_id: "ing-pearl",
+            quantity: 25,
+            unit: "G",
+            suggested_straw_ingredient_id: "big-straw"
+          }
+        ]
+      }
+    ]
+  ]);
+  const prodMap = new Map([["p-coffee", product]]);
+
+  // Valid add-on suggested straw is accepted and client-supplied straw_name is stripped
+  const validOverride = ops.calculateCartPricingFromCatalog(
+    [
+      {
+        id: "p-coffee",
+        qty: 1,
+        cup_size: "16 oz",
+        add_ons: [{ name: "Tapioca Pearls", customer_qty: 1 }],
+        modifiers: { straw_ingredient_id: "big-straw", straw_name: "SPOOFED NAME" }
+      }
+    ],
+    prodMap,
+    catMap
+  );
+  assert.equal(validOverride.itemPrices[0].modifiers.straw_ingredient_id, "big-straw");
+  assert.equal(validOverride.itemPrices[0].modifiers.straw_name, undefined);
+
+  // Choosing size default straw canonicalizes without storing override
+  const defaultSame = ops.calculateCartPricingFromCatalog(
+    [
+      {
+        id: "p-coffee",
+        qty: 1,
+        cup_size: "16 oz",
+        add_ons: [{ name: "Tapioca Pearls", customer_qty: 1 }],
+        modifiers: { straw_ingredient_id: "regular-straw" }
+      }
+    ],
+    prodMap,
+    catMap
+  );
+  assert.equal(defaultSame.itemPrices[0].modifiers.straw_ingredient_id, undefined);
+
+  // Selecting an arbitrary straw not suggested by selected add-ons throws 400
+  assert.throws(
+    () =>
+      ops.calculateCartPricingFromCatalog(
+        [
+          {
+            id: "p-coffee",
+            qty: 1,
+            cup_size: "16 oz",
+            add_ons: [],
+            modifiers: { straw_ingredient_id: "big-straw" }
+          }
+        ],
+        prodMap,
+        catMap
+      ),
+    { status: 400 }
+  );
+});
